@@ -34,6 +34,7 @@ interface GameHudOverlayProps {
   discoveredCount: number;
   totalClues: number;
   hasCellarKey: boolean;
+  keyItemLabel?: string;
   activePrompt: ActivePrompt | null;
   toastMessage: string | null;
   players: HudPlayerEntry[];
@@ -71,6 +72,7 @@ export function GameHudOverlay({
   discoveredCount,
   totalClues,
   hasCellarKey,
+  keyItemLabel = "Iron Cellar Key",
   activePrompt,
   toastMessage,
   players,
@@ -133,7 +135,7 @@ export function GameHudOverlay({
             {hasCellarKey && (
               <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 font-mono text-[11px] text-emerald-200 backdrop-blur-md">
                 <KeyRound className="h-3.5 w-3.5" />
-                Iron Cellar Key
+                {keyItemLabel}
               </span>
             )}
           </div>

@@ -14,6 +14,7 @@ interface CreateRoomScreenProps {
   onDisplayNameChange: (name: string) => void;
   initialThemeId: string;
   initialMysteryId: string;
+  onPreviewThemeChange?: (themeId: string) => void;
   serverHealth: ServerHealthStatus;
   isSubmitting: boolean;
   errorMessage: string | null;
@@ -25,6 +26,7 @@ export function CreateRoomScreen({
   onDisplayNameChange,
   initialThemeId,
   initialMysteryId,
+  onPreviewThemeChange,
   serverHealth,
   isSubmitting,
   errorMessage,
@@ -45,6 +47,7 @@ export function CreateRoomScreen({
 
   function handleThemeSwitch(nextThemeId: string) {
     setThemeId(nextThemeId);
+    onPreviewThemeChange?.(nextThemeId);
     const nextTheme = THEME_CATALOG.find((t) => t.id === nextThemeId) ?? THEME_CATALOG[0];
     setMysteryId(nextTheme.mysteries[0].id);
   }

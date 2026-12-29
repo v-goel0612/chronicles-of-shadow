@@ -270,6 +270,7 @@ export function App() {
     return (
       <>
         <Prototype3DScreen
+          themeId={roomSnapshot.themeId}
           playerName={displayName}
           roleTitle={privateDossier?.archetypeTitle ?? mySlot?.archetypeTitle ?? "Investigator"}
           accentColor={privateDossier?.accentColor ?? mySlot?.accentColor ?? "#d99b43"}
@@ -392,6 +393,7 @@ export function App() {
           onDisplayNameChange={handleDisplayNameChange}
           initialThemeId={selectedThemeId}
           initialMysteryId={selectedMysteryId}
+          onPreviewThemeChange={(nextThemeId) => setSelectedThemeId(nextThemeId)}
           serverHealth={serverHealth}
           isSubmitting={busyAction === "create"}
           errorMessage={errorMessage}

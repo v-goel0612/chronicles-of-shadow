@@ -1,6 +1,9 @@
-import type { ReactNode } from "react";
-import { ArrowLeft, Radio, ShieldAlert } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowLeft, Music, Radio, Settings2, ShieldAlert } from "lucide-react";
+import { soundEngine, type AmbienceTheme } from "../../audio/SoundEngine";
 import type { ServerHealthStatus } from "../../services/multiplayerClient";
+import { HorrorBackdropCanvas } from "./HorrorBackdropCanvas";
+import { SettingsModal } from "./SettingsModal";
 
 interface NoirShellProps {
   children: ReactNode;
@@ -21,22 +24,35 @@ export function NoirShell({
   onBack,
   rightSlot,
 }: NoirShellProps) {
-  const isLockdown = accentThemeId === "the-last-lockdown";
+  const initialAudio = soundEngine.getState();
+  const [musicEnabled, setMusicEnabled] = useState(initialAudio.musicEnabled);
+  const [sfxEnabled, setSfxEnabled] = useState(initialAudio.sfxEnabled);
+  const [musicVolume, setMusicVolume] = useState(initialAudio.musicVolume);
+  const [sfxVolume, setSfxVolume] = useState(initialAudio.sfxVolume);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const activeAmbienceTheme: AmbienceTheme =
+    accentThemeId === "the-last-lockdown" ? "the-last-lockdown" : "the-forgotten-town";
+
+  // Immediately adapt ambient music theme when host/player switches themes
+  useEffect(() => {
+    soundEngine.setTheme(activeAmbienceTheme);
+  }, [activeAmbienceTheme]);
+
+  function handleToggleMusic() {
+    const next = !musicEnabled;
+    setMusicEnabled(next);
+    soundEngine.setMusicEnabled(next, activeAmbienceTheme);
+  }
 
   return (
     <div className="relative min-h-screen bg-[#07090d] text-[#ece6d8] overflow-hidden">
-      {/* Adaptive atmospheric spotlight gradients */}
-      <div
-        className={`pointer-events-none fixed inset-0 transition-opacity duration-700 ${
-          isLockdown
-            ? "bg-[radial-gradient(ellipse_at_top,_rgba(239,68,68,0.14),_transparent_58%),radial-gradient(ellipse_at_bottom_right,_rgba(20,184,166,0.09),_transparent_50%)]"
-            : "bg-[radial-gradient(ellipse_at_top,_rgba(217,155,67,0.14),_transparent_58%),radial-gradient(ellipse_at_bottom_left,_rgba(59,130,246,0.09),_transparent_50%)]"
-        }`}
-      />
-      <div className="pointer-events-none fixed inset-0 noir-grain opacity-70" />
+      {/* Live Animated Theme-Reactive Horror Canvas Backdrop */}
+      <HorrorBackdropCanvas themeId={accentThemeId} />
+      <div className="pointer-events-none fixed inset-0 z-[1] noir-grain opacity-60" />
 
       {/* Top Navigation Bar */}
-      <header className="relative z-10 border-b border-white/10 bg-[#090c12]/80 backdrop-blur-md">
+      <header className="relative z-10 border-b border-white/10 bg-[#080b12]/78 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
             {onBack ? (
@@ -50,7 +66,13 @@ export function NoirShell({
               </button>
             ) : (
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/35 bg-amber-500/10 font-display text-lg font-bold text-amber-300">
+                <div
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg border font-display text-lg font-bold transition-colors ${
+                    accentThemeId === "the-last-lockdown"
+                      ? "border-rose-400/45 bg-rose-500/15 text-rose-300"
+                      : "border-amber-400/35 bg-amber-500/10 text-amber-300"
+                  }`}
+                >
                   C
                 </div>
                 <div>
@@ -58,15 +80,42 @@ export function NoirShell({
                     Chronicle of Shadows
                   </p>
                   <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-slate-400 mt-0.5">
-                    Milestone 01 · Foundation
+                    {accentThemeId === "the-last-lockdown"
+                      ? "The Last Lockdown · Meridian"
+                      : "The Forgotten Town · Kestrel Hollow"}
                   </p>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             {rightSlot}
+
+            {/* User-initiated Horror Ambience Toggle (never forced autoplay) */}
+            <button
+              type="button"
+              onClick={handleToggleMusic}
+              title="Toggle atmospheric horror music"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] transition cursor-pointer ${
+                musicEnabled
+                  ? "border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                  : "border-white/15 bg-white/[0.04] text-slate-300 hover:border-white/30"
+              }`}
+            >
+              <Music className="h-3 w-3" />
+              <span className="hidden sm:inline">{musicEnabled ? "Music On" : "Music Off"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title="Audio & Controls Settings"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-1 text-slate-300 transition hover:border-amber-400/40 hover:text-amber-200 cursor-pointer"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+            </button>
+
             <button
               type="button"
               onClick={onRefreshHealth}
@@ -97,6 +146,29 @@ export function NoirShell({
       <main className="relative z-10 mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10 animate-dossier">
         {children}
       </main>
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        musicEnabled={musicEnabled}
+        sfxEnabled={sfxEnabled}
+        musicVolume={musicVolume}
+        sfxVolume={sfxVolume}
+        onToggleMusic={handleToggleMusic}
+        onToggleSfx={() => {
+          const next = !sfxEnabled;
+          setSfxEnabled(next);
+          soundEngine.setSfxEnabled(next);
+        }}
+        onMusicVolumeChange={(v) => {
+          setMusicVolume(v);
+          soundEngine.setMusicVolume(v);
+        }}
+        onSfxVolumeChange={(v) => {
+          setSfxVolume(v);
+          soundEngine.setSfxVolume(v);
+        }}
+      />
     </div>
   );
 }
