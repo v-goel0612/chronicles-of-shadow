@@ -34,6 +34,7 @@ export interface LobbySlotView {
   displayName: string;
   isHost: boolean;
   isReady: boolean;
+  hasConfirmedDossier: boolean;
   connectionStatus: ConnectionStatus;
   archetypeId: string;
   archetypeTitle: string;
@@ -64,6 +65,107 @@ export interface JoinRoomPayload {
 }
 
 /**
+ * Private character dossier delivered exclusively to ONE player over their socket.
+ * Never broadcast in Colyseus RoomState.
+ */
+export interface DossierRelationshipView {
+  targetSlotIndex: number;
+  targetName: string;
+  targetRole: string;
+  publicLabel: string;
+  hiddenTension: string;
+  initialTrust: number;
+}
+
+export interface DossierSecretView {
+  id: string;
+  title: string;
+  summary: string;
+  cautionNote: string;
+}
+
+export interface DossierStartingKnowledgeItem {
+  id: string;
+  eraLabel: string;
+  timestampLabel: string;
+  title: string;
+  summary: string;
+}
+
+export interface DossierObjectiveView {
+  id: string;
+  title: string;
+  description: string;
+  isSecret: boolean;
+}
+
+export interface PrivateDossierPayload {
+  caseInstanceId: string;
+  characterId: string;
+  slotIndex: number;
+  archetypeId: string;
+  archetypeTitle: string;
+  archetypeCode: string;
+  accentColor: string;
+  characterName: string;
+  personalityTraits: string[];
+  speakingStyle: string;
+  backgroundStory: string;
+  publicInfo: string[];
+  alibiSummary: string;
+  relationships: DossierRelationshipView[];
+  privateSecret: DossierSecretView;
+  startingKnowledge: DossierStartingKnowledgeItem[];
+  personalObjective: DossierObjectiveView | null;
+}
+
+/**
+ * Public case briefing shared with all investigators once a match starts.
+ * Contains zero culprit spoilers and zero private character secrets.
+ */
+export interface PublicBriefingLocation {
+  id: string;
+  name: string;
+  eraLabel: string;
+  description: string;
+  isRestricted: boolean;
+  unlockHint?: string;
+}
+
+export interface PublicBriefingCastMember {
+  slotIndex: number;
+  characterName: string;
+  archetypeTitle: string;
+  archetypeCode: string;
+  accentColor: string;
+  controlType: SlotControlType;
+  publicSummary: string;
+}
+
+export interface PublicCaseBriefing {
+  caseInstanceId: string;
+  themeId: string;
+  mysteryId: string;
+  title: string;
+  settingName: string;
+  tagline: string;
+  incitingIncident: string;
+  subjectLabel: string;
+  subjectName: string;
+  subjectRole: string;
+  lastSeenSummary: string;
+  publicFacts: string[];
+  eras: {
+    id: string;
+    label: string;
+    order: number;
+    description: string;
+  }[];
+  locations: PublicBriefingLocation[];
+  cast: PublicBriefingCastMember[];
+}
+
+/**
  * Strongly-typed message names exchanged between client and Colyseus MysteryRoom.
  */
 export const ROOM_MESSAGES = {
@@ -74,5 +176,10 @@ export const ROOM_MESSAGES = {
   CLEAR_ALL_BOTS: "lobby:clear_all_bots",
   CLAIM_SLOT: "lobby:claim_slot",
   START_MATCH: "lobby:start_match",
+  CONFIRM_DOSSIER: "match:confirm_dossier",
+  ADVANCE_PHASE: "match:advance_phase",
+  RETURN_TO_LOBBY: "match:return_to_lobby",
+  PRIVATE_DOSSIER: "match:private_dossier",
+  PUBLIC_BRIEFING: "match:public_briefing",
   SYSTEM_NOTICE: "room:system_notice",
 } as const;

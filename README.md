@@ -46,7 +46,7 @@ This project uses an **npm workspaces monorepo**:
 ## Development Roadmap
 
 - **Milestone 1 (Complete):** Monorepo architecture, Colyseus backend, unique room codes, 8-slot lobby with AI bot filling, Solo mode, Main Menu, Theme Selection, Create Room, Join Room, and TypeScript scaffolds for AI & Mystery engines.
-- **Phase 2:** Server-side Mystery Engine (handcrafted templates + procedural variations), character assignment dossiers, and match phase state machine.
+- **Phase 2 (Complete):** Server-authoritative Mystery Engine with handcrafted blueprints + controlled procedural culprit variants across all 4 starter mysteries, private socket-only Character Assignment dossiers, Case Briefing screen, Match Phase HUD & countdown timers, and slide-over Dossier Drawer.
 - **Phase 3:** Interactive location exploration, clues/documents/letters/recordings/photos, personal evidence notebook, and Multi-Timeline Reconstruction Board.
 - **Phase 4:** Intelligent AI Characters with strict knowledge partitions, conversation memory, trust/stress state, and hybrid Mock + Live LLM API adapters.
 - **Phase 5:** Final discussion, accusation voting, dramatic solution reveal, multiple endings, and scoring.

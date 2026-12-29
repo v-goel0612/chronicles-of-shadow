@@ -28,6 +28,8 @@ export interface RoomSnapshot {
   region: MatchRegion;
   language: string;
   allowHiddenAgendas: boolean;
+  caseInstanceId: string;
+  phaseEndsAt: number;
   statusMessage: string;
   slots: LobbySlotView[];
 }
@@ -38,10 +40,6 @@ export interface ServerHealthStatus {
   aiProvider: string;
 }
 
-/**
- * Plain JavaScript interface matching the shape of the Colyseus MysteryRoomState
- * received on the browser client.
- */
 interface RawSlotSchema {
   slotIndex: number;
   controlType: string;
@@ -49,6 +47,7 @@ interface RawSlotSchema {
   displayName: string;
   isHost: boolean;
   isReady: boolean;
+  hasConfirmedDossier: boolean;
   connectionStatus: string;
   archetypeId: string;
   archetypeTitle: string;
@@ -69,6 +68,8 @@ interface RawRoomSchema {
   region: string;
   language: string;
   allowHiddenAgendas: boolean;
+  caseInstanceId: string;
+  phaseEndsAt: number;
   statusMessage: string;
   slots: Iterable<RawSlotSchema>;
 }
@@ -86,6 +87,7 @@ export function extractRoomSnapshot(room: Room<RawRoomSchema>): RoomSnapshot {
         displayName: raw.displayName ?? "",
         isHost: Boolean(raw.isHost),
         isReady: Boolean(raw.isReady),
+        hasConfirmedDossier: Boolean(raw.hasConfirmedDossier),
         connectionStatus: (raw.connectionStatus as ConnectionStatus) || "connected",
         archetypeId: raw.archetypeId ?? "",
         archetypeTitle: raw.archetypeTitle ?? "",
@@ -110,6 +112,8 @@ export function extractRoomSnapshot(room: Room<RawRoomSchema>): RoomSnapshot {
     region: (s?.region as MatchRegion) || "global",
     language: s?.language || "en",
     allowHiddenAgendas: Boolean(s?.allowHiddenAgendas),
+    caseInstanceId: s?.caseInstanceId ?? "",
+    phaseEndsAt: s?.phaseEndsAt ?? 0,
     statusMessage: s?.statusMessage ?? "",
     slots,
   };
@@ -205,6 +209,18 @@ class MultiplayerClientService {
 
   startMatch(): void {
     this.activeRoom?.send(ROOM_MESSAGES.START_MATCH);
+  }
+
+  confirmDossier(): void {
+    this.activeRoom?.send(ROOM_MESSAGES.CONFIRM_DOSSIER);
+  }
+
+  advancePhase(): void {
+    this.activeRoom?.send(ROOM_MESSAGES.ADVANCE_PHASE);
+  }
+
+  returnToLobby(): void {
+    this.activeRoom?.send(ROOM_MESSAGES.RETURN_TO_LOBBY);
   }
 }
 

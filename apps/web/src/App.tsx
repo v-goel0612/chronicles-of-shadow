@@ -2,17 +2,26 @@ import { useCallback, useEffect, useState } from "react";
 import type { Room } from "colyseus.js";
 import {
   getDefaultTheme,
+  getMysteryById,
+  getThemeById,
   ROOM_MESSAGES,
+  type PrivateDossierPayload,
+  type PublicCaseBriefing,
   type RoomSettings,
 } from "@mystery/shared";
 import { NoirShell } from "./components/layout/NoirShell";
+import { DossierDrawer } from "./components/match/DossierDrawer";
+import { MatchPhaseHud } from "./components/match/MatchPhaseHud";
 import {
   extractRoomSnapshot,
   multiplayerClient,
   type RoomSnapshot,
   type ServerHealthStatus,
 } from "./services/multiplayerClient";
+import { CaseIntroductionScreen } from "./screens/CaseIntroductionScreen";
+import { CharacterAssignmentScreen } from "./screens/CharacterAssignmentScreen";
 import { CreateRoomScreen } from "./screens/CreateRoomScreen";
+import { InvestigationPreviewScreen } from "./screens/InvestigationPreviewScreen";
 import { JoinRoomScreen } from "./screens/JoinRoomScreen";
 import { LobbyScreen } from "./screens/LobbyScreen";
 import { MainMenuScreen } from "./screens/MainMenuScreen";
@@ -47,6 +56,10 @@ export function App() {
   });
 
   const [roomSnapshot, setRoomSnapshot] = useState<RoomSnapshot | null>(null);
+  const [privateDossier, setPrivateDossier] = useState<PrivateDossierPayload | null>(null);
+  const [publicBriefing, setPublicBriefing] = useState<PublicCaseBriefing | null>(null);
+  const [dossierDrawerOpen, setDossierDrawerOpen] = useState<boolean>(false);
+
   const [notices, setNotices] = useState<string[]>([]);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -75,10 +88,27 @@ export function App() {
 
   function bindRoomEvents(room: Room) {
     setNotices([]);
+    setPrivateDossier(null);
+    setPublicBriefing(null);
+    setDossierDrawerOpen(false);
     setRoomSnapshot(extractRoomSnapshot(room as never));
 
     room.onStateChange(() => {
-      setRoomSnapshot(extractRoomSnapshot(room as never));
+      const next = extractRoomSnapshot(room as never);
+      setRoomSnapshot(next);
+      if (next.phase === "lobby") {
+        setPrivateDossier(null);
+        setPublicBriefing(null);
+        setDossierDrawerOpen(false);
+      }
+    });
+
+    room.onMessage(ROOM_MESSAGES.PRIVATE_DOSSIER, (payload: PrivateDossierPayload) => {
+      setPrivateDossier(payload);
+    });
+
+    room.onMessage(ROOM_MESSAGES.PUBLIC_BRIEFING, (payload: PublicCaseBriefing) => {
+      setPublicBriefing(payload);
     });
 
     room.onMessage(ROOM_MESSAGES.SYSTEM_NOTICE, (payload: { text?: string }) => {
@@ -89,6 +119,9 @@ export function App() {
 
     room.onLeave(() => {
       setRoomSnapshot(null);
+      setPrivateDossier(null);
+      setPublicBriefing(null);
+      setDossierDrawerOpen(false);
       setScreen("menu");
       void refreshHealth();
     });
@@ -149,12 +182,28 @@ export function App() {
   async function handleLeaveRoom() {
     await multiplayerClient.leaveRoom();
     setRoomSnapshot(null);
+    setPrivateDossier(null);
+    setPublicBriefing(null);
+    setDossierDrawerOpen(false);
     setNotices([]);
     setScreen("menu");
     void refreshHealth();
   }
 
-  const activeAccentTheme = screen === "lobby" && roomSnapshot ? roomSnapshot.themeId : selectedThemeId;
+  const activeAccentTheme =
+    screen === "lobby" && roomSnapshot ? roomSnapshot.themeId : selectedThemeId;
+
+  const isInActiveMatch = Boolean(
+    screen === "lobby" && roomSnapshot && roomSnapshot.phase !== "lobby",
+  );
+  const isHost = Boolean(roomSnapshot && roomSnapshot.hostSessionId === roomSnapshot.sessionId);
+
+  const activeTheme = roomSnapshot
+    ? (getThemeById(roomSnapshot.themeId) ?? defaultTheme)
+    : defaultTheme;
+  const activeMystery = roomSnapshot
+    ? (getMysteryById(activeTheme.id, roomSnapshot.mysteryId) ?? activeTheme.mysteries[0])
+    : defaultTheme.mysteries[0];
 
   return (
     <NoirShell
@@ -232,7 +281,7 @@ export function App() {
         />
       )}
 
-      {screen === "lobby" && roomSnapshot && (
+      {screen === "lobby" && roomSnapshot && !isInActiveMatch && (
         <LobbyScreen
           snapshot={roomSnapshot}
           notices={notices}
@@ -251,7 +300,59 @@ export function App() {
           onStartMatch={() => multiplayerClient.startMatch()}
         />
       )}
+
+      {isInActiveMatch && roomSnapshot && (
+        <>
+          <MatchPhaseHud
+            caseInstanceId={roomSnapshot.caseInstanceId}
+            caseTitle={publicBriefing?.title ?? activeMystery.title}
+            phase={roomSnapshot.phase}
+            phaseEndsAt={roomSnapshot.phaseEndsAt}
+            isHost={isHost}
+            hasDossier={Boolean(privateDossier)}
+            onOpenDossier={() => setDossierDrawerOpen(true)}
+            onReturnToLobby={() => multiplayerClient.returnToLobby()}
+            onLeaveRoom={() => void handleLeaveRoom()}
+          />
+
+          {roomSnapshot.phase === "character_assignment" && (
+            <CharacterAssignmentScreen
+              dossier={privateDossier}
+              slots={roomSnapshot.slots}
+              currentSessionId={roomSnapshot.sessionId}
+              isHost={isHost}
+              onConfirmDossier={() => multiplayerClient.confirmDossier()}
+              onAdvancePhase={() => multiplayerClient.advancePhase()}
+            />
+          )}
+
+          {roomSnapshot.phase === "introduction" && (
+            <CaseIntroductionScreen
+              briefing={publicBriefing}
+              isHost={isHost}
+              onAdvanceToInvestigation={() => multiplayerClient.advancePhase()}
+            />
+          )}
+
+          {roomSnapshot.phase === "investigation" && (
+            <InvestigationPreviewScreen
+              briefing={publicBriefing}
+              dossier={privateDossier}
+              isHost={isHost}
+              onOpenDossier={() => setDossierDrawerOpen(true)}
+              onReturnToLobby={() => multiplayerClient.returnToLobby()}
+            />
+          )}
+
+          <DossierDrawer
+            dossier={privateDossier}
+            isOpen={dossierDrawerOpen}
+            onClose={() => setDossierDrawerOpen(false)}
+          />
+        </>
+      )}
     </NoirShell>
   );
 }
+
 export default App;

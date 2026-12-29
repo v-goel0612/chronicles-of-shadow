@@ -12,7 +12,7 @@
     "dev:server": "npm run dev --workspace=@mystery/server",
     "dev:web": "npm run dev --workspace=@mystery/web",
     "build": "npm run build --workspace=@mystery/shared && npm run build --workspace=@mystery/server && npm run build --workspace=@mystery/web",
-    "typecheck": "npm run typecheck --workspace=@mystery/shared && npm run typecheck --workspace=@mystery/server && npm run typecheck --workspace=@mystery/web"
+    "typecheck": "npm run build --workspace=@mystery/shared && npm run typecheck --workspace=@mystery/server && npm run typecheck --workspace=@mystery/web"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

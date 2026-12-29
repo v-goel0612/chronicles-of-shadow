@@ -6,8 +6,6 @@ import {
   Copy,
   LogOut,
   Play,
-  RotateCcw,
-  Sparkles,
   Trash2,
   Users,
 } from "lucide-react";
@@ -128,35 +126,6 @@ export function LobbyScreen({
           </button>
         </div>
       </section>
-
-      {/* Milestone 1 Phase Transition Preview Banner */}
-      {snapshot.phase !== "lobby" && (
-        <section className="rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-6 space-y-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-widest text-emerald-300">
-                <Sparkles className="h-3.5 w-3.5" />
-                Server MysteryEngine Initialized (Milestone 1 Boundary)
-              </p>
-              <h2 className="mt-1 font-display text-2xl font-semibold text-[#f7f2e7]">
-                Character Assignment Ready — Phase 2 Starts Here
-              </h2>
-              <p className="mt-1 text-xs text-emerald-100/85">{snapshot.statusMessage}</p>
-            </div>
-
-            {isHost && (
-              <button
-                type="button"
-                onClick={onStartMatch}
-                className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-emerald-300/40 bg-emerald-500/20 px-4 py-2.5 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Return to Lobby
-              </button>
-            )}
-          </div>
-        </section>
-      )}
 
       {/* Main Split: 8 Character Slots (Left) + Host Controls & Briefing (Right) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -325,7 +294,7 @@ export function LobbyScreen({
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-3 text-xs font-semibold uppercase tracking-wider text-slate-950 transition hover:bg-amber-400 cursor-pointer"
                 >
                   <Play className="h-4 w-4" />
-                  Initialize Case Session
+                  Start Investigation
                 </button>
               )}
             </div>

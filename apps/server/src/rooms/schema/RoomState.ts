@@ -15,6 +15,7 @@ export class LobbySlotState extends Schema {
   @type("string") displayName: string = "";
   @type("boolean") isHost: boolean = false;
   @type("boolean") isReady: boolean = false;
+  @type("boolean") hasConfirmedDossier: boolean = false;
   @type("string") connectionStatus: string = "connected"; // "connected" | "disconnected" | "ai"
   @type("string") archetypeId: string = "";
   @type("string") archetypeTitle: string = "";
@@ -38,6 +39,8 @@ export class MysteryRoomState extends Schema {
   @type("string") region: string = "global";
   @type("string") language: string = "en";
   @type("boolean") allowHiddenAgendas: boolean = true;
+  @type("string") caseInstanceId: string = "";
+  @type("number") phaseEndsAt: number = 0;
   @type("string") statusMessage: string = "Waiting for investigators to assemble.";
   @type([LobbySlotState]) slots = new ArraySchema<LobbySlotState>();
 }
