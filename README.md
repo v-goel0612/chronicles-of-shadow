@@ -47,7 +47,8 @@ This project uses an **npm workspaces monorepo**:
 
 - **Milestone 1 (Complete):** Monorepo architecture, Colyseus backend, unique room codes, 8-slot lobby with AI bot filling, Solo mode, Main Menu, Theme Selection, Create Room, Join Room, and TypeScript scaffolds for AI & Mystery engines.
 - **Phase 2 (Complete):** Server-authoritative Mystery Engine with handcrafted blueprints + controlled procedural culprit variants across all 4 starter mysteries, private socket-only Character Assignment dossiers, Case Briefing screen, Match Phase HUD & countdown timers, and slide-over Dossier Drawer.
-- **Phase 3:** Interactive location exploration, clues/documents/letters/recordings/photos, personal evidence notebook, and Multi-Timeline Reconstruction Board.
+- **Stage 3A (Complete):** Playable 3D Horror Prototype (Three.js + React Three Fiber) featuring Kestrel Hollow's Archivist House, Roblox-inspired articulated blocky detective avatar, WASD/Space/Mouse movement + 1st/3rd-person camera toggle (`V`), AABB collision, opening desk drawer, unlockable cellar door, 4 interactive 3D evidence objects (`E`) with rotatable close-up inspection, original Web Audio horror soundscapes & footsteps (`M`), Roblox-inspired HUD, and the Private 5-Tab Detective Notebook (`N`) with auto-save, clue linking, and Markdown export.
+- **Stage 3B & 3C (Next):** Live 3D multiplayer avatar synchronization over Colyseus, server-controlled 3D clue permissions, animated horror homepage, dynamic theme backgrounds, and The Last Lockdown 3D Wing Zero facility.
 - **Phase 4:** Intelligent AI Characters with strict knowledge partitions, conversation memory, trust/stress state, and hybrid Mock + Live LLM API adapters.
 - **Phase 5:** Final discussion, accusation voting, dramatic solution reveal, multiple endings, and scoring.
 - **Phase 6:** Public worldwide matchmaking (region/language filters), Supabase Auth & PostgreSQL persistence, and cloud deployment.

@@ -25,9 +25,10 @@ import { InvestigationPreviewScreen } from "./screens/InvestigationPreviewScreen
 import { JoinRoomScreen } from "./screens/JoinRoomScreen";
 import { LobbyScreen } from "./screens/LobbyScreen";
 import { MainMenuScreen } from "./screens/MainMenuScreen";
+import { Prototype3DScreen } from "./screens/Prototype3DScreen";
 import { ThemeSelectScreen } from "./screens/ThemeSelectScreen";
 
-type ScreenName = "menu" | "themes" | "create" | "join" | "lobby";
+type ScreenName = "menu" | "themes" | "create" | "join" | "lobby" | "prototype3d";
 
 const STORAGE_NAME_KEY = "mystery_investigator_name";
 
@@ -59,6 +60,7 @@ export function App() {
   const [privateDossier, setPrivateDossier] = useState<PrivateDossierPayload | null>(null);
   const [publicBriefing, setPublicBriefing] = useState<PublicCaseBriefing | null>(null);
   const [dossierDrawerOpen, setDossierDrawerOpen] = useState<boolean>(false);
+  const [inMatch3DMode, setInMatch3DMode] = useState<boolean>(false);
 
   const [notices, setNotices] = useState<string[]>([]);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -91,6 +93,7 @@ export function App() {
     setPrivateDossier(null);
     setPublicBriefing(null);
     setDossierDrawerOpen(false);
+    setInMatch3DMode(false);
     setRoomSnapshot(extractRoomSnapshot(room as never));
 
     room.onStateChange(() => {
@@ -100,6 +103,7 @@ export function App() {
         setPrivateDossier(null);
         setPublicBriefing(null);
         setDossierDrawerOpen(false);
+        setInMatch3DMode(false);
       }
     });
 
@@ -122,6 +126,7 @@ export function App() {
       setPrivateDossier(null);
       setPublicBriefing(null);
       setDossierDrawerOpen(false);
+      setInMatch3DMode(false);
       setScreen("menu");
       void refreshHealth();
     });
@@ -185,6 +190,7 @@ export function App() {
     setPrivateDossier(null);
     setPublicBriefing(null);
     setDossierDrawerOpen(false);
+    setInMatch3DMode(false);
     setNotices([]);
     setScreen("menu");
     void refreshHealth();
@@ -204,6 +210,50 @@ export function App() {
   const activeMystery = roomSnapshot
     ? (getMysteryById(activeTheme.id, roomSnapshot.mysteryId) ?? activeTheme.mysteries[0])
     : defaultTheme.mysteries[0];
+
+  // Standalone 3D Prototype Mode launched from Main Menu
+  if (screen === "prototype3d") {
+    return (
+      <Prototype3DScreen
+        playerName={displayName}
+        onExit={() => setScreen("menu")}
+        exitLabel="Main Menu"
+      />
+    );
+  }
+
+  // Active Match 3D Investigation Mode (carries live Dossier Drawer & match-scoped Notebook)
+  if (isInActiveMatch && roomSnapshot && roomSnapshot.phase === "investigation" && inMatch3DMode) {
+    return (
+      <>
+        <Prototype3DScreen
+          playerName={displayName}
+          roleTitle={privateDossier?.archetypeTitle ?? "Investigator"}
+          accentColor={privateDossier?.accentColor ?? "#d99b43"}
+          matchKey={roomSnapshot.caseInstanceId || roomSnapshot.roomId}
+          caseTitle={publicBriefing?.title ?? activeMystery.title}
+          players={
+            publicBriefing?.cast.map((c) => ({
+              name: c.characterName,
+              role: c.archetypeTitle,
+              isBot: c.controlType === "bot",
+              isMe: c.slotIndex === privateDossier?.slotIndex,
+            }))
+          }
+          hasDossier={Boolean(privateDossier)}
+          onOpenDossier={() => setDossierDrawerOpen(true)}
+          onExit={() => setInMatch3DMode(false)}
+          exitLabel="Back to Hub"
+        />
+
+        <DossierDrawer
+          dossier={privateDossier}
+          isOpen={dossierDrawerOpen}
+          onClose={() => setDossierDrawerOpen(false)}
+        />
+      </>
+    );
+  }
 
   return (
     <NoirShell
@@ -227,6 +277,7 @@ export function App() {
           serverHealth={serverHealth}
           busyAction={busyAction}
           errorMessage={errorMessage}
+          onLaunch3DPrototype={() => setScreen("prototype3d")}
           onStartSolo={() => void handleStartSolo()}
           onGoCreateRoom={() => {
             setErrorMessage(null);
@@ -339,6 +390,7 @@ export function App() {
               briefing={publicBriefing}
               dossier={privateDossier}
               isHost={isHost}
+              onEnter3DInvestigation={() => setInMatch3DMode(true)}
               onOpenDossier={() => setDossierDrawerOpen(true)}
               onReturnToLobby={() => multiplayerClient.returnToLobby()}
             />

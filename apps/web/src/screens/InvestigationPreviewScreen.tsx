@@ -1,5 +1,6 @@
 import {
   Bot,
+  Box,
   FileText,
   GitBranch,
   Lock,
@@ -14,19 +15,21 @@ interface InvestigationPreviewScreenProps {
   briefing: PublicCaseBriefing | null;
   dossier: PrivateDossierPayload | null;
   isHost: boolean;
+  onEnter3DInvestigation: () => void;
   onOpenDossier: () => void;
   onReturnToLobby: () => void;
 }
 
 /**
- * Clean Phase 2 -> Phase 3 handoff screen.
- * Shows the live generated case workspace (locations, eras, cast, and accessible private dossier)
- * while honestly labeling interactive Clue Search, Timeline Board (Phase 3), and AI Interrogation (Phase 4).
+ * Clean Phase 2 -> Stage 3A handoff screen.
+ * Launches the interactive 3D Archivist House exploration right inside an active match,
+ * carrying your private dossier and match-scoped Detective Notebook.
  */
 export function InvestigationPreviewScreen({
   briefing,
   dossier,
   isHost,
+  onEnter3DInvestigation,
   onOpenDossier,
   onReturnToLobby,
 }: InvestigationPreviewScreenProps) {
@@ -54,6 +57,15 @@ export function InvestigationPreviewScreen({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onEnter3DInvestigation}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 cursor-pointer"
+            >
+              <Box className="h-4 w-4" />
+              Enter 3D Archivist House
+            </button>
+
             <button
               type="button"
               onClick={onOpenDossier}
