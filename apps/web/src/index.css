@@ -44,3 +44,56 @@
 .animate-dossier {
   animation: dossierFadeIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+/* Cinematic storytelling beat transitions */
+@keyframes storySlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.animate-story-beat {
+  animation: storySlideUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes timelineNodeReveal {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-timeline-node {
+  opacity: 0;
+  animation: timelineNodeReveal 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes stampSlam {
+  0% {
+    opacity: 0;
+    transform: scale(1.6) rotate(-8deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-2deg);
+  }
+}
+
+.animate-stamp {
+  animation: stampSlam 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

@@ -8,10 +8,14 @@ import {
   type PrivateDossierPayload,
   type PublicCaseBriefing,
   type RoomSettings,
+  type WorldCluePayload,
+  type WorldFeedbackPayload,
 } from "@mystery/shared";
 import { NoirShell } from "./components/layout/NoirShell";
+import { CaseBriefingModal } from "./components/match/CaseBriefingModal";
 import { DossierDrawer } from "./components/match/DossierDrawer";
 import { MatchPhaseHud } from "./components/match/MatchPhaseHud";
+import type { NotebookData } from "./components/notebook/useNotebookStore";
 import {
   extractRoomSnapshot,
   multiplayerClient,
@@ -21,7 +25,6 @@ import {
 import { CaseIntroductionScreen } from "./screens/CaseIntroductionScreen";
 import { CharacterAssignmentScreen } from "./screens/CharacterAssignmentScreen";
 import { CreateRoomScreen } from "./screens/CreateRoomScreen";
-import { InvestigationPreviewScreen } from "./screens/InvestigationPreviewScreen";
 import { JoinRoomScreen } from "./screens/JoinRoomScreen";
 import { LobbyScreen } from "./screens/LobbyScreen";
 import { MainMenuScreen } from "./screens/MainMenuScreen";
@@ -60,7 +63,15 @@ export function App() {
   const [privateDossier, setPrivateDossier] = useState<PrivateDossierPayload | null>(null);
   const [publicBriefing, setPublicBriefing] = useState<PublicCaseBriefing | null>(null);
   const [dossierDrawerOpen, setDossierDrawerOpen] = useState<boolean>(false);
-  const [inMatch3DMode, setInMatch3DMode] = useState<boolean>(false);
+  const [briefingModalOpen, setBriefingModalOpen] = useState<boolean>(false);
+
+  // Stage 3B: Per-player server-authoritative clues, feedback & private notebook backup
+  const [serverDiscoveredClues, setServerDiscoveredClues] = useState<WorldCluePayload[]>([]);
+  const [latestServerClue, setLatestServerClue] = useState<WorldCluePayload | null>(null);
+  const [latestServerFeedback, setLatestServerFeedback] = useState<WorldFeedbackPayload | null>(
+    null,
+  );
+  const [restoredNotebookBackup, setRestoredNotebookBackup] = useState<NotebookData | null>(null);
 
   const [notices, setNotices] = useState<string[]>([]);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -88,22 +99,27 @@ export function App() {
     }
   }
 
-  function bindRoomEvents(room: Room) {
-    setNotices([]);
+  function resetMatchLocalState() {
     setPrivateDossier(null);
     setPublicBriefing(null);
     setDossierDrawerOpen(false);
-    setInMatch3DMode(false);
+    setBriefingModalOpen(false);
+    setServerDiscoveredClues([]);
+    setLatestServerClue(null);
+    setLatestServerFeedback(null);
+    setRestoredNotebookBackup(null);
+  }
+
+  function bindRoomEvents(room: Room) {
+    setNotices([]);
+    resetMatchLocalState();
     setRoomSnapshot(extractRoomSnapshot(room as never));
 
     room.onStateChange(() => {
       const next = extractRoomSnapshot(room as never);
       setRoomSnapshot(next);
       if (next.phase === "lobby") {
-        setPrivateDossier(null);
-        setPublicBriefing(null);
-        setDossierDrawerOpen(false);
-        setInMatch3DMode(false);
+        resetMatchLocalState();
       }
     });
 
@@ -115,6 +131,22 @@ export function App() {
       setPublicBriefing(payload);
     });
 
+    room.onMessage(ROOM_MESSAGES.CLUE_DISCOVERED, (payload: WorldCluePayload) => {
+      setServerDiscoveredClues((prev) => {
+        const exists = prev.some((c) => c.id === payload.id);
+        return exists ? prev.map((c) => (c.id === payload.id ? payload : c)) : [...prev, payload];
+      });
+      setLatestServerClue(payload);
+    });
+
+    room.onMessage(ROOM_MESSAGES.WORLD_FEEDBACK, (payload: WorldFeedbackPayload) => {
+      setLatestServerFeedback({ ...payload });
+    });
+
+    room.onMessage(ROOM_MESSAGES.RESTORE_NOTEBOOK, (payload: NotebookData) => {
+      setRestoredNotebookBackup(payload);
+    });
+
     room.onMessage(ROOM_MESSAGES.SYSTEM_NOTICE, (payload: { text?: string }) => {
       if (payload?.text) {
         setNotices((prev) => [...prev.slice(-15), payload.text as string]);
@@ -123,10 +155,7 @@ export function App() {
 
     room.onLeave(() => {
       setRoomSnapshot(null);
-      setPrivateDossier(null);
-      setPublicBriefing(null);
-      setDossierDrawerOpen(false);
-      setInMatch3DMode(false);
+      resetMatchLocalState();
       setScreen("menu");
       void refreshHealth();
     });
@@ -187,14 +216,19 @@ export function App() {
   async function handleLeaveRoom() {
     await multiplayerClient.leaveRoom();
     setRoomSnapshot(null);
-    setPrivateDossier(null);
-    setPublicBriefing(null);
-    setDossierDrawerOpen(false);
-    setInMatch3DMode(false);
+    resetMatchLocalState();
     setNotices([]);
     setScreen("menu");
     void refreshHealth();
   }
+
+  const handleSaveNotebookBackup = useCallback((data: NotebookData) => {
+    multiplayerClient.saveNotebookBackup(data);
+  }, []);
+
+  const handleConsumeLatestClue = useCallback(() => {
+    setLatestServerClue(null);
+  }, []);
 
   const activeAccentTheme =
     screen === "lobby" && roomSnapshot ? roomSnapshot.themeId : selectedThemeId;
@@ -211,7 +245,7 @@ export function App() {
     ? (getMysteryById(activeTheme.id, roomSnapshot.mysteryId) ?? activeTheme.mysteries[0])
     : defaultTheme.mysteries[0];
 
-  // Standalone 3D Prototype Mode launched from Main Menu
+  // Standalone Offline 3D Prototype Mode launched from Main Menu
   if (screen === "prototype3d") {
     return (
       <Prototype3DScreen
@@ -222,34 +256,79 @@ export function App() {
     );
   }
 
-  // Active Match 3D Investigation Mode (carries live Dossier Drawer & match-scoped Notebook)
-  if (isInActiveMatch && roomSnapshot && roomSnapshot.phase === "investigation" && inMatch3DMode) {
+  // INTEGRATED 3D INVESTIGATION PHASE: Drops players directly into the live 3D world
+  if (isInActiveMatch && roomSnapshot && roomSnapshot.phase === "investigation") {
+    const mySlot = roomSnapshot.slots.find(
+      (s) => s.controlType === "human" && s.playerId === roomSnapshot.sessionId,
+    );
+    const remoteSlots = roomSnapshot.slots.filter(
+      (s) =>
+        s.controlType !== "empty" &&
+        !(s.controlType === "human" && s.playerId === roomSnapshot.sessionId),
+    );
+
     return (
       <>
         <Prototype3DScreen
           playerName={displayName}
-          roleTitle={privateDossier?.archetypeTitle ?? "Investigator"}
-          accentColor={privateDossier?.accentColor ?? "#d99b43"}
+          roleTitle={privateDossier?.archetypeTitle ?? mySlot?.archetypeTitle ?? "Investigator"}
+          accentColor={privateDossier?.accentColor ?? mySlot?.accentColor ?? "#d99b43"}
           matchKey={roomSnapshot.caseInstanceId || roomSnapshot.roomId}
           caseTitle={publicBriefing?.title ?? activeMystery.title}
-          players={
-            publicBriefing?.cast.map((c) => ({
-              name: c.characterName,
-              role: c.archetypeTitle,
-              isBot: c.controlType === "bot",
-              isMe: c.slotIndex === privateDossier?.slotIndex,
-            }))
-          }
+          players={roomSnapshot.slots
+            .filter((s) => s.controlType !== "empty")
+            .map((s) => ({
+              name: s.displayName || s.archetypeTitle,
+              role: s.archetypeTitle,
+              isBot: s.controlType === "bot",
+              isMe: s.controlType === "human" && s.playerId === roomSnapshot.sessionId,
+            }))}
           hasDossier={Boolean(privateDossier)}
-          onOpenDossier={() => setDossierDrawerOpen(true)}
-          onExit={() => setInMatch3DMode(false)}
-          exitLabel="Back to Hub"
+          hasBriefing={Boolean(publicBriefing)}
+          isHost={isHost}
+          externalOverlayOpen={dossierDrawerOpen || briefingModalOpen}
+          onOpenDossier={() => {
+            setBriefingModalOpen(false);
+            setDossierDrawerOpen(true);
+          }}
+          onOpenBriefing={() => {
+            setDossierDrawerOpen(false);
+            setBriefingModalOpen(true);
+          }}
+          onReturnToLobby={() => multiplayerClient.returnToLobby()}
+          onExit={() => void handleLeaveRoom()}
+          exitLabel="Leave"
+          multiplayer={{
+            mySessionId: roomSnapshot.sessionId,
+            mySlotIndex: mySlot?.slotIndex ?? 0,
+            initialSpawn: mySlot ? [mySlot.posX, mySlot.posY, mySlot.posZ] : [0, 0, 5.2],
+            remoteSlots,
+            drawerOpen: roomSnapshot.drawerOpen,
+            cellarDoorUnlocked: roomSnapshot.cellarDoorUnlocked,
+            cellarDoorOpen: roomSnapshot.cellarDoorOpen,
+            serverDiscoveredClues,
+            latestServerClue,
+            latestServerFeedback,
+            restoredNotebookBackup,
+            onSendTransform: (payload) => multiplayerClient.sendAvatarTransform(payload),
+            onInspectObject: (clueId) => multiplayerClient.inspectObject(clueId),
+            onInteractDoor: (doorId) => multiplayerClient.interactDoor(doorId),
+            onShareClue: (clueId) => multiplayerClient.shareClue(clueId),
+            onSaveNotebookBackup: handleSaveNotebookBackup,
+            onConsumeLatestClue: handleConsumeLatestClue,
+          }}
         />
 
         <DossierDrawer
           dossier={privateDossier}
           isOpen={dossierDrawerOpen}
           onClose={() => setDossierDrawerOpen(false)}
+        />
+
+        <CaseBriefingModal
+          briefing={publicBriefing}
+          isOpen={briefingModalOpen}
+          onClose={() => setBriefingModalOpen(false)}
         />
       </>
     );
@@ -277,7 +356,6 @@ export function App() {
           serverHealth={serverHealth}
           busyAction={busyAction}
           errorMessage={errorMessage}
-          onLaunch3DPrototype={() => setScreen("prototype3d")}
           onStartSolo={() => void handleStartSolo()}
           onGoCreateRoom={() => {
             setErrorMessage(null);
@@ -338,7 +416,6 @@ export function App() {
           notices={notices}
           onLeaveRoom={() => void handleLeaveRoom()}
           onToggleReady={() => multiplayerClient.toggleReady()}
-          onClaimSlot={(slotIndex) => multiplayerClient.claimSlot(slotIndex)}
           onToggleBotSlot={(slotIndex) => multiplayerClient.toggleBotSlot(slotIndex)}
           onFillAllBots={() => multiplayerClient.fillAllBots()}
           onClearAllBots={() => multiplayerClient.clearAllBots()}
@@ -382,17 +459,6 @@ export function App() {
               briefing={publicBriefing}
               isHost={isHost}
               onAdvanceToInvestigation={() => multiplayerClient.advancePhase()}
-            />
-          )}
-
-          {roomSnapshot.phase === "investigation" && (
-            <InvestigationPreviewScreen
-              briefing={publicBriefing}
-              dossier={privateDossier}
-              isHost={isHost}
-              onEnter3DInvestigation={() => setInMatch3DMode(true)}
-              onOpenDossier={() => setDossierDrawerOpen(true)}
-              onReturnToLobby={() => multiplayerClient.returnToLobby()}
             />
           )}
 

@@ -11,6 +11,7 @@ interface BlockyAvatarProps {
   isJumping: boolean;
   hidden?: boolean;
   holdLantern?: boolean;
+  castLanternLight?: boolean;
 }
 
 /**
@@ -88,6 +89,7 @@ export function BlockyAvatar({
   isJumping,
   hidden = false,
   holdLantern = true,
+  castLanternLight = true,
 }: BlockyAvatarProps) {
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
@@ -233,7 +235,9 @@ export function BlockyAvatar({
               <boxGeometry args={[0.2, 0.05, 0.2]} />
               <meshStandardMaterial color="#3b2f1d" metalness={0.7} roughness={0.35} />
             </mesh>
-            <pointLight color="#ffbe6b" intensity={3.2} distance={8.5} decay={1.8} />
+            {castLanternLight && (
+              <pointLight color="#ffbe6b" intensity={3.2} distance={8.5} decay={1.8} />
+            )}
           </group>
         )}
       </group>

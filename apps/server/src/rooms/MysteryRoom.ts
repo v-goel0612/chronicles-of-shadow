@@ -6,6 +6,7 @@ import {
   getThemeById,
   MAX_CHARACTER_SLOTS,
   ROOM_MESSAGES,
+  type AvatarTransformPayload,
   type GameMode,
   type RoomSettings,
 } from "@mystery/shared";
@@ -13,6 +14,7 @@ import { createAIProvider } from "../ai/AIProvider.js";
 import { BotManager } from "../services/BotManager.js";
 import { MysteryEngine } from "../services/MysteryEngine.js";
 import { roomCodeService } from "../services/RoomCodeService.js";
+import { WorldInvestigationService } from "../services/WorldInvestigationService.js";
 import { MysteryRoomState, type LobbySlotState } from "./schema/RoomState.js";
 
 interface CreateRoomOptions {
@@ -27,12 +29,16 @@ interface JoinRoomOptions {
 const RECONNECTION_WINDOW_SECONDS = 30;
 const DOSSIER_PHASE_DURATION_MS = 90_000;
 const INTRODUCTION_PHASE_DURATION_MS = 60_000;
+const BOT_TICK_INTERVAL_MS = 120;
 
 export class MysteryRoom extends Room<MysteryRoomState> {
   private readonly botManager = new BotManager();
   private readonly mysteryEngine = new MysteryEngine();
+  private readonly worldService = new WorldInvestigationService();
   private readonly aiProvider = createAIProvider(process.env.AI_PROVIDER);
+
   private phaseTimer: Delayed | null = null;
+  private botSimulationInterval: Delayed | null = null;
 
   onCreate(options: CreateRoomOptions): void {
     this.maxClients = MAX_CHARACTER_SLOTS;
@@ -67,7 +73,6 @@ export class MysteryRoom extends Room<MysteryRoomState> {
 
     this.botManager.initializeSlotsForTheme(state, selectedTheme.id);
 
-    // Solo matches lock to 1 human + 7 AI characters immediately
     if (mode === "solo") {
       this.maxClients = 1;
       state.maxPlayers = 1;
@@ -98,7 +103,6 @@ export class MysteryRoom extends Room<MysteryRoomState> {
 
     const cleanName = this.sanitizeDisplayName(options.displayName);
 
-    // Prefer an empty slot first; if all remaining seats are bots, let a joining human take a bot's seat
     let targetSlot = this.findFirstSlot("empty");
     if (!targetSlot) {
       targetSlot = this.findFirstSlot("bot");
@@ -123,7 +127,6 @@ export class MysteryRoom extends Room<MysteryRoomState> {
       this.state.hostSessionId = client.sessionId;
     }
 
-    // In Solo Mode, automatically fill the remaining 7 slots with AI characters on join
     if (this.state.gameMode === "solo") {
       this.botManager.fillEmptySlotsWithBots(this.state);
     }
@@ -142,6 +145,7 @@ export class MysteryRoom extends Room<MysteryRoomState> {
 
     if (!consented) {
       slot.connectionStatus = "disconnected";
+      slot.isMoving = false;
       this.state.statusMessage = `${departingName} lost connection. Waiting ${RECONNECTION_WINDOW_SECONDS}s for reconnection...`;
 
       try {
@@ -149,20 +153,25 @@ export class MysteryRoom extends Room<MysteryRoomState> {
         slot.connectionStatus = "connected";
         this.state.statusMessage = `${departingName} reconnected to the room.`;
 
-        // If reconnecting mid-match, securely re-deliver their private dossier & public briefing
+        // Re-deliver private dossier, public briefing, personally discovered clues & private notebook
         if (this.state.phase !== "lobby") {
           const dossier = this.mysteryEngine.getPrivateDossierForSlot(slot.slotIndex);
           const briefing = this.mysteryEngine.getPublicBriefing();
-          if (dossier) {
-            client.send(ROOM_MESSAGES.PRIVATE_DOSSIER, dossier);
+          if (dossier) client.send(ROOM_MESSAGES.PRIVATE_DOSSIER, dossier);
+          if (briefing) client.send(ROOM_MESSAGES.PUBLIC_BRIEFING, briefing);
+
+          for (const clue of this.worldService.getDiscoveredPayloadsForSlot(slot.slotIndex)) {
+            client.send(ROOM_MESSAGES.CLUE_DISCOVERED, clue);
           }
-          if (briefing) {
-            client.send(ROOM_MESSAGES.PUBLIC_BRIEFING, briefing);
+
+          const savedNotebook = this.worldService.getPrivateNotebook(slot.slotIndex);
+          if (savedNotebook) {
+            client.send(ROOM_MESSAGES.RESTORE_NOTEBOOK, savedNotebook);
           }
         }
         return;
       } catch {
-        // Reconnection window expired — fall through to clean removal
+        // Reconnection window expired
       }
     }
 
@@ -173,6 +182,7 @@ export class MysteryRoom extends Room<MysteryRoomState> {
     slot.isHost = false;
     slot.isReady = false;
     slot.hasConfirmedDossier = false;
+    slot.isMoving = false;
     slot.connectionStatus = "connected";
 
     if (wasHost) {
@@ -184,6 +194,7 @@ export class MysteryRoom extends Room<MysteryRoomState> {
 
   onDispose(): void {
     this.clearPhaseTimer();
+    this.stopBotSimulation();
     roomCodeService.unregisterRoom(this.roomId);
     console.log(`[MysteryRoom] Disposed room ${this.roomId}`);
   }
@@ -259,66 +270,42 @@ export class MysteryRoom extends Room<MysteryRoomState> {
       this.state.statusMessage = `Cleared ${removed} AI bot slot${removed === 1 ? "" : "s"}.`;
     });
 
-    this.onMessage(ROOM_MESSAGES.CLAIM_SLOT, (client, payload: { slotIndex: number }) => {
-      if (this.state.phase !== "lobby") return;
-      if (typeof payload?.slotIndex !== "number") return;
-      const currentSlot = this.findSlotByPlayerId(client.sessionId);
-      const targetSlot = this.state.slots[payload.slotIndex];
-      if (!currentSlot || !targetSlot || currentSlot.slotIndex === targetSlot.slotIndex) return;
-      if (targetSlot.controlType === "human") return;
-
-      const wasTargetBot = targetSlot.controlType === "bot";
-
-      // Move human into target slot
-      targetSlot.controlType = "human";
-      targetSlot.playerId = currentSlot.playerId;
-      targetSlot.displayName = currentSlot.displayName;
-      targetSlot.isHost = currentSlot.isHost;
-      targetSlot.isReady = currentSlot.isReady;
-      targetSlot.hasConfirmedDossier = false;
-      targetSlot.connectionStatus = "connected";
-
-      // Restore previous slot to empty (or bot if swapping with a bot)
-      currentSlot.controlType = "empty";
-      currentSlot.playerId = "";
-      currentSlot.displayName = "";
-      currentSlot.isHost = false;
-      currentSlot.isReady = false;
-      currentSlot.hasConfirmedDossier = false;
-      currentSlot.connectionStatus = "connected";
-
-      if (wasTargetBot) {
-        this.botManager.toggleBotInSlot(this.state, currentSlot.slotIndex);
-      }
-
-      this.state.statusMessage = `${targetSlot.displayName} claimed ${targetSlot.archetypeTitle}.`;
-    });
-
     this.onMessage(ROOM_MESSAGES.START_MATCH, (client) => {
-      if (!this.isHost(client)) return;
-      if (this.state.phase !== "lobby") return;
+      if (!this.isHost(client) || this.state.phase !== "lobby") return;
 
-      // Always ensure all 8 roles are filled so every mystery relationship has an active character
+      // Fill any empty seats with AI bots so all 8 roles are populated
       this.botManager.fillEmptySlotsWithBots(this.state);
 
+      // Select the procedural case variant first so we know which role slot is the culprit
+      const selectedVariant = this.mysteryEngine.selectRandomVariant(
+        this.state.themeId,
+        this.state.mysteryId,
+      );
+
+      // Randomly assign roles to all players & bots (never manually chosen in lobby).
+      // In non-solo multiplayer rooms, guarantee one of the human players gets the culprit role.
+      this.assignRandomRoles(selectedVariant.culpritSlotIndex);
+
       const activeSlots = [...this.state.slots].filter(
-        (s): s is LobbySlotState => Boolean(s),
+        (s): s is LobbySlotState => s !== undefined,
       );
       for (const slot of activeSlots) {
         slot.hasConfirmedDossier = slot.controlType === "bot";
       }
+
+      this.worldService.initializeWorldPositions(this.state);
 
       const { caseInstanceId, publicBriefing } = this.mysteryEngine.startCaseSession({
         themeId: this.state.themeId,
         mysteryId: this.state.mysteryId,
         slots: activeSlots,
         allowHiddenAgendas: this.state.allowHiddenAgendas,
+        preselectedVariant: selectedVariant,
       });
 
       this.state.caseInstanceId = caseInstanceId;
       this.enterPhase("character_assignment", DOSSIER_PHASE_DURATION_MS);
 
-      // Deliver each human's PRIVATE dossier exclusively over their individual socket
       for (const connectedClient of this.clients) {
         const slot = this.findSlotByPlayerId(connectedClient.sessionId);
         if (!slot) continue;
@@ -328,17 +315,17 @@ export class MysteryRoom extends Room<MysteryRoomState> {
         }
       }
 
-      // Broadcast the public, spoiler-free case briefing to the room
       this.broadcast(ROOM_MESSAGES.PUBLIC_BRIEFING, publicBriefing);
 
       const summary = this.mysteryEngine.getActiveSummary();
       if (summary) {
+        const culpritSlot = this.state.slots[selectedVariant.culpritSlotIndex];
         console.log(
-          `[MysteryRoom] Started ${summary.caseInstanceId} (${summary.mysteryTitle}, variant=${summary.variantId})`,
+          `[MysteryRoom] Started ${summary.caseInstanceId} (${summary.mysteryTitle}, variant=${summary.variantId}, culpritControl=${culpritSlot?.controlType ?? "unknown"})`,
         );
       }
       this.state.statusMessage =
-        "Classified dossiers distributed. Review your private role and confirm when ready.";
+        "Random roles assigned and classified dossiers distributed. Review your private role and confirm when ready.";
     });
 
     this.onMessage(ROOM_MESSAGES.CONFIRM_DOSSIER, (client) => {
@@ -358,7 +345,7 @@ export class MysteryRoom extends Room<MysteryRoomState> {
       if (allHumansConfirmed) {
         this.enterPhase("introduction", INTRODUCTION_PHASE_DURATION_MS);
         this.state.statusMessage =
-          "All investigators confirmed. Review the case briefing before exploration opens.";
+          "All investigators confirmed. Review the case briefing before entering the 3D scene.";
       }
     });
 
@@ -371,20 +358,29 @@ export class MysteryRoom extends Room<MysteryRoomState> {
       } else if (this.state.phase === "introduction") {
         this.enterPhase("investigation", 0);
         this.state.statusMessage =
-          "Investigation Hub active. Interactive location search & timeline board activate in Phase 3.";
+          "3D Investigation active! Explore the house, discover private clues, and watch suspects roam.";
       }
     });
 
     this.onMessage(ROOM_MESSAGES.RETURN_TO_LOBBY, (client) => {
       if (!this.isHost(client)) return;
       this.clearPhaseTimer();
+      this.stopBotSimulation();
       this.mysteryEngine.reset();
+      this.worldService.reset();
+
       this.state.phase = "lobby";
       this.state.phaseEndsAt = 0;
       this.state.caseInstanceId = "";
+      this.state.drawerOpen = false;
+      this.state.cellarDoorUnlocked = false;
+      this.state.cellarDoorOpen = false;
 
       for (const slot of this.state.slots) {
-        if (slot) slot.hasConfirmedDossier = false;
+        if (slot) {
+          slot.hasConfirmedDossier = false;
+          slot.isMoving = false;
+        }
       }
 
       this.state.statusMessage = "Host returned the group to the briefing lobby.";
@@ -392,11 +388,115 @@ export class MysteryRoom extends Room<MysteryRoomState> {
         text: "Returned to the briefing lobby.",
       });
     });
+
+    // =========================================================================
+    // Stage 3B: Live 3D Avatar Transforms & Server-Authoritative Clues
+    // =========================================================================
+
+    this.onMessage(ROOM_MESSAGES.MOVE_AVATAR, (client, payload: AvatarTransformPayload) => {
+      if (this.state.phase !== "investigation") return;
+      const slot = this.findSlotByPlayerId(client.sessionId);
+      if (!slot || !payload) return;
+
+      // Clamp coordinates safely within interior house bounds (-7.5 .. +7.5)
+      slot.posX = Math.max(-7.5, Math.min(7.5, Number(payload.x) || 0));
+      slot.posY = Math.max(0, Math.min(4.0, Number(payload.y) || 0));
+      slot.posZ = Math.max(-7.5, Math.min(7.5, Number(payload.z) || 0));
+      slot.rotY = Number(payload.rotY) || 0;
+      slot.isMoving = Boolean(payload.isMoving);
+      slot.isSprinting = Boolean(payload.isSprinting);
+      slot.isJumping = Boolean(payload.isJumping);
+    });
+
+    this.onMessage(ROOM_MESSAGES.INSPECT_OBJECT, (client, payload: { clueId?: string }) => {
+      if (this.state.phase !== "investigation" || !payload?.clueId) return;
+      const slot = this.findSlotByPlayerId(client.sessionId);
+      if (!slot) return;
+
+      const result = this.worldService.attemptInspectClue(slot, payload.clueId, this.state);
+      if (!result.ok) {
+        client.send(ROOM_MESSAGES.WORLD_FEEDBACK, {
+          kind: "info",
+          message: result.reason,
+        });
+        return;
+      }
+
+      // Send clue details EXCLUSIVELY to the player who physically inspected it
+      client.send(ROOM_MESSAGES.CLUE_DISCOVERED, result.payload);
+    });
+
+    this.onMessage(ROOM_MESSAGES.INTERACT_DOOR, (client, payload: { doorId?: string }) => {
+      if (this.state.phase !== "investigation" || !payload?.doorId) return;
+      const slot = this.findSlotByPlayerId(client.sessionId);
+      if (!slot) return;
+
+      const feedback = this.worldService.attemptInteractDoor(slot, payload.doorId, this.state);
+      if (feedback.kind === "unlocked") {
+        this.broadcast(ROOM_MESSAGES.WORLD_FEEDBACK, feedback);
+      } else {
+        client.send(ROOM_MESSAGES.WORLD_FEEDBACK, feedback);
+      }
+    });
+
+    this.onMessage(ROOM_MESSAGES.SHARE_CLUE, (client, payload: { clueId?: string }) => {
+      if (this.state.phase !== "investigation" || !payload?.clueId) return;
+      const senderSlot = this.findSlotByPlayerId(client.sessionId);
+      if (!senderSlot) return;
+
+      const otherHumanClients = this.clients.filter((c) => c.sessionId !== client.sessionId);
+      const recipientSlotIndices = otherHumanClients
+        .map((c) => this.findSlotByPlayerId(c.sessionId)?.slotIndex)
+        .filter((idx): idx is number => idx !== undefined);
+
+      const sharedPayload = this.worldService.shareDiscoveredClue(
+        senderSlot,
+        payload.clueId,
+        recipientSlotIndices,
+      );
+
+      if (!sharedPayload) {
+        client.send(ROOM_MESSAGES.WORLD_FEEDBACK, {
+          kind: "info",
+          message: "You can only share clues you have discovered.",
+        });
+        return;
+      }
+
+      for (const recipient of otherHumanClients) {
+        recipient.send(ROOM_MESSAGES.CLUE_DISCOVERED, sharedPayload);
+        recipient.send(ROOM_MESSAGES.WORLD_FEEDBACK, {
+          kind: "shared",
+          message: `${senderSlot.displayName} shared evidence with you: ${sharedPayload.title}`,
+        });
+      }
+
+      client.send(ROOM_MESSAGES.WORLD_FEEDBACK, {
+        kind: "shared",
+        message:
+          otherHumanClients.length > 0
+            ? `Shared "${sharedPayload.title}" with ${otherHumanClients.length} investigator(s).`
+            : `Marked "${sharedPayload.title}" shared (no other human investigators in room).`,
+      });
+    });
+
+    this.onMessage(ROOM_MESSAGES.SAVE_NOTEBOOK, (client, notebookData: unknown) => {
+      const slot = this.findSlotByPlayerId(client.sessionId);
+      if (!slot || !notebookData || typeof notebookData !== "object") return;
+      // Stored strictly per-slot in server memory for reconnect recovery (never broadcast!)
+      this.worldService.savePrivateNotebook(slot.slotIndex, notebookData);
+    });
   }
 
   private enterPhase(nextPhase: string, durationMs: number): void {
     this.clearPhaseTimer();
     this.state.phase = nextPhase;
+
+    if (nextPhase === "investigation") {
+      this.startBotSimulation();
+    } else {
+      this.stopBotSimulation();
+    }
 
     if (durationMs > 0) {
       this.state.phaseEndsAt = Date.now() + durationMs;
@@ -406,11 +506,26 @@ export class MysteryRoom extends Room<MysteryRoomState> {
           this.state.statusMessage = "Dossier review timer ended. Entering Case Briefing.";
         } else if (this.state.phase === "introduction") {
           this.enterPhase("investigation", 0);
-          this.state.statusMessage = "Case Briefing concluded. Investigation Hub opened.";
+          this.state.statusMessage = "Case Briefing concluded. 3D Investigation active.";
         }
       }, durationMs);
     } else {
       this.state.phaseEndsAt = 0;
+    }
+  }
+
+  private startBotSimulation(): void {
+    this.stopBotSimulation();
+    this.botSimulationInterval = this.clock.setInterval(() => {
+      if (this.state.phase !== "investigation") return;
+      this.worldService.stepAiBots(this.state, BOT_TICK_INTERVAL_MS / 1000);
+    }, BOT_TICK_INTERVAL_MS);
+  }
+
+  private stopBotSimulation(): void {
+    if (this.botSimulationInterval) {
+      this.botSimulationInterval.clear();
+      this.botSimulationInterval = null;
     }
   }
 
@@ -456,6 +571,110 @@ export class MysteryRoom extends Room<MysteryRoomState> {
       });
     } else {
       this.state.hostSessionId = "";
+    }
+  }
+
+  /**
+   * Randomly shuffles all 8 occupants (humans + AI bots) across the 8 character role slots.
+   *
+   * Rule:
+   * - In non-solo multiplayer matches (`gameMode !== "solo"`), one randomly chosen human player
+   *   is guaranteed to be placed into `culpritSlotIndex` so the culprit is always a real player
+   *   rather than an AI bot filler.
+   * - In Solo Investigation (`gameMode === "solo"`), all 8 occupants shuffle freely without
+   *   forcing the human player to be the culprit.
+   */
+  private assignRandomRoles(culpritSlotIndex: number): void {
+    const theme = getThemeById(this.state.themeId) ?? getDefaultTheme();
+
+    interface OccupantSnapshot {
+      controlType: "human" | "bot";
+      playerId: string;
+      displayName: string;
+      isHost: boolean;
+      isReady: boolean;
+      connectionStatus: string;
+    }
+
+    const occupants: OccupantSnapshot[] = [];
+    for (const slot of this.state.slots) {
+      if (!slot || slot.controlType === "empty") continue;
+      occupants.push({
+        controlType: slot.controlType === "human" ? "human" : "bot",
+        playerId: slot.playerId,
+        displayName: slot.displayName,
+        isHost: slot.isHost,
+        isReady: slot.isReady,
+        connectionStatus: slot.connectionStatus,
+      });
+    }
+
+    const shuffle = <T,>(arr: T[]): T[] => {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    };
+
+    const assignmentBySlot = new Map<number, OccupantSnapshot>();
+    const allSlotIndices = [0, 1, 2, 3, 4, 5, 6, 7];
+    const humans = occupants.filter((o) => o.controlType === "human");
+    const bots = occupants.filter((o) => o.controlType === "bot");
+
+    const enforceHumanCulprit = this.state.gameMode !== "solo" && humans.length > 0;
+    const isSoloWithBots = this.state.gameMode === "solo" && bots.length > 0;
+
+    if (enforceHumanCulprit && culpritSlotIndex >= 0 && culpritSlotIndex < MAX_CHARACTER_SLOTS) {
+      // Multiplayer rule: guarantee one randomly chosen human player gets the culprit role
+      const chosenHuman = humans[Math.floor(Math.random() * humans.length)];
+      assignmentBySlot.set(culpritSlotIndex, chosenHuman);
+
+      const remainingOccupants = shuffle(occupants.filter((o) => o !== chosenHuman));
+      const remainingSlots = allSlotIndices.filter((idx) => idx !== culpritSlotIndex);
+
+      remainingSlots.forEach((slotIdx, i) => {
+        const occ = remainingOccupants[i];
+        if (occ) assignmentBySlot.set(slotIdx, occ);
+      });
+    } else if (isSoloWithBots && culpritSlotIndex >= 0 && culpritSlotIndex < MAX_CHARACTER_SLOTS) {
+      // Solo Investigation: keep an AI bot as the culprit so the solo player investigates the mystery,
+      // while randomly assigning the human to one of the other 7 roles
+      const chosenBot = bots[Math.floor(Math.random() * bots.length)];
+      assignmentBySlot.set(culpritSlotIndex, chosenBot);
+
+      const remainingOccupants = shuffle(occupants.filter((o) => o !== chosenBot));
+      const remainingSlots = allSlotIndices.filter((idx) => idx !== culpritSlotIndex);
+
+      remainingSlots.forEach((slotIdx, i) => {
+        const occ = remainingOccupants[i];
+        if (occ) assignmentBySlot.set(slotIdx, occ);
+      });
+    } else {
+      const shuffled = shuffle(occupants);
+      allSlotIndices.forEach((slotIdx, i) => {
+        const occ = shuffled[i];
+        if (occ) assignmentBySlot.set(slotIdx, occ);
+      });
+    }
+
+    // Write final random role assignments back onto the 8 Colyseus slots
+    for (let i = 0; i < this.state.slots.length; i++) {
+      const slot = this.state.slots[i];
+      const occ = assignmentBySlot.get(i);
+      const archetype = theme.archetypes[i];
+      if (!slot || !occ) continue;
+
+      slot.controlType = occ.controlType;
+      slot.playerId = occ.controlType === "bot" ? `bot-${i}` : occ.playerId;
+      slot.displayName =
+        occ.controlType === "bot"
+          ? (archetype?.defaultBotName ?? `AI Suspect ${i + 1}`)
+          : occ.displayName;
+      slot.isHost = occ.isHost;
+      slot.isReady = occ.isReady;
+      slot.connectionStatus = occ.connectionStatus;
     }
   }
 

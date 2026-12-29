@@ -16,6 +16,7 @@ export interface StartCaseSessionInput {
   mysteryId: string;
   slots: LobbySlotState[];
   allowHiddenAgendas: boolean;
+  preselectedVariant?: ProceduralCaseVariant;
 }
 
 /**
@@ -35,13 +36,19 @@ export class MysteryEngine {
   private readonly characterProfiles = new Map<number, CharacterProfile>();
   private readonly privateDossiers = new Map<number, PrivateDossierPayload>();
 
+  selectRandomVariant(themeId: string, mysteryId: string): ProceduralCaseVariant {
+    const template = getCaseTemplate(themeId, mysteryId);
+    const variantIndex = Math.floor(Math.random() * template.variants.length);
+    return template.variants[variantIndex] ?? template.variants[0];
+  }
+
   startCaseSession(input: StartCaseSessionInput): {
     caseInstanceId: string;
     publicBriefing: PublicCaseBriefing;
   } {
     const template = getCaseTemplate(input.themeId, input.mysteryId);
-    const variantIndex = Math.floor(Math.random() * template.variants.length);
-    const variant = template.variants[variantIndex] ?? template.variants[0];
+    const variant =
+      input.preselectedVariant ?? this.selectRandomVariant(input.themeId, input.mysteryId);
 
     this.caseInstanceId = `CASE-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
     this.activeVariant = variant;

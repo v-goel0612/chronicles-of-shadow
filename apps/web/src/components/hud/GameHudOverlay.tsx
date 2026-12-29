@@ -2,11 +2,13 @@ import { useState } from "react";
 import {
   BookOpen,
   Camera,
+  FileSearch,
   FileText,
   KeyRound,
   LogOut,
   MousePointerClick,
   Music,
+  RotateCcw,
   SlidersHorizontal,
   Users,
   Volume2,
@@ -40,9 +42,13 @@ interface GameHudOverlayProps {
   musicVolume: number;
   sfxVolume: number;
   hasDossier?: boolean;
+  hasBriefing?: boolean;
+  isHost?: boolean;
   onToggleCameraMode: () => void;
   onOpenNotebook: () => void;
   onOpenDossier?: () => void;
+  onOpenBriefing?: () => void;
+  onReturnToLobby?: () => void;
   onToggleMusic: () => void;
   onToggleSfx: () => void;
   onMusicVolumeChange: (v: number) => void;
@@ -73,9 +79,13 @@ export function GameHudOverlay({
   musicVolume,
   sfxVolume,
   hasDossier,
+  hasBriefing,
+  isHost,
   onToggleCameraMode,
   onOpenNotebook,
   onOpenDossier,
+  onOpenBriefing,
+  onReturnToLobby,
   onToggleMusic,
   onToggleSfx,
   onMusicVolumeChange,
@@ -153,6 +163,17 @@ export function GameHudOverlay({
               <Users className="h-3.5 w-3.5 text-amber-300" />
               Players ({players.length})
             </button>
+
+            {isHost && onReturnToLobby && (
+              <button
+                type="button"
+                onClick={onReturnToLobby}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#090d16]/85 px-3 py-2 text-xs font-medium text-slate-200 backdrop-blur-md transition hover:border-amber-400/45 hover:text-amber-200 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Lobby
+              </button>
+            )}
 
             <button
               type="button"
@@ -309,6 +330,17 @@ export function GameHudOverlay({
             >
               <FileText className="h-4 w-4 text-rose-300" />
               My Dossier
+            </button>
+          )}
+
+          {hasBriefing && onOpenBriefing && (
+            <button
+              type="button"
+              onClick={onOpenBriefing}
+              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-white/[0.12] cursor-pointer"
+            >
+              <FileSearch className="h-4 w-4 text-amber-300" />
+              Case File
             </button>
           )}
 

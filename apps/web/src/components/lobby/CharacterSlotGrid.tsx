@@ -1,4 +1,4 @@
-import { Bot, CheckCircle2, Crown, Plus, User, UserMinus, WifiOff } from "lucide-react";
+import { Bot, CheckCircle2, Crown, Plus, Shuffle, User, UserMinus, WifiOff } from "lucide-react";
 import type { LobbySlotView } from "@mystery/shared";
 
 interface CharacterSlotGridProps {
@@ -6,16 +6,18 @@ interface CharacterSlotGridProps {
   currentSessionId: string;
   isHost: boolean;
   isSoloMode: boolean;
-  onClaimSlot: (slotIndex: number) => void;
   onToggleBotSlot: (slotIndex: number) => void;
 }
 
+/**
+ * 8-seat lobby roster.
+ * Roles are kept classified and allotted randomly by the server when the match starts.
+ */
 export function CharacterSlotGrid({
   slots,
   currentSessionId,
   isHost,
   isSoloMode,
-  onClaimSlot,
   onToggleBotSlot,
 }: CharacterSlotGridProps) {
   return (
@@ -36,27 +38,20 @@ export function CharacterSlotGrid({
                   ? "border-white/15 bg-[#101520]/90"
                   : isBot
                     ? "border-sky-400/20 bg-[#0d131d]/85"
-                    : "border-dashed border-white/10 bg-[#0a0e16]/60 hover:border-white/25"
+                    : "border-dashed border-white/10 bg-[#0a0e16]/60"
             }`}
           >
-            {/* Header Row: Slot Number + Archetype Code + Status Pill */}
+            {/* Header Row */}
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-semibold tracking-wider"
-                  style={{
-                    borderColor: `${slot.accentColor}55`,
-                    backgroundColor: `${slot.accentColor}16`,
-                    color: slot.accentColor,
-                  }}
-                >
-                  {slot.archetypeCode || `0${slot.slotIndex + 1}`}
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/[0.04] font-mono text-xs font-semibold text-amber-300/90">
+                  {isEmpty ? `0${slot.slotIndex + 1}` : <Shuffle className="h-4 w-4" />}
                 </div>
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono text-[10px] uppercase tracking-widest text-slate-400">
-                      Slot 0{slot.slotIndex + 1}
+                      Seat 0{slot.slotIndex + 1}
                     </span>
                     {slot.isHost && (
                       <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
@@ -71,7 +66,11 @@ export function CharacterSlotGrid({
                     )}
                   </div>
                   <h4 className="truncate font-display text-lg font-semibold text-[#f3ede0] leading-tight mt-0.5">
-                    {slot.archetypeTitle}
+                    {isEmpty
+                      ? "Open Investigator Seat"
+                      : isBot
+                        ? `AI Bot #${slot.slotIndex + 1}`
+                        : slot.displayName}
                   </h4>
                 </div>
               </div>
@@ -109,7 +108,7 @@ export function CharacterSlotGrid({
               {isBot && (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-sky-300">
                   <Bot className="h-3 w-3" />
-                  AI Character
+                  AI Filler
                 </span>
               )}
 
@@ -120,56 +119,38 @@ export function CharacterSlotGrid({
               )}
             </div>
 
-            {/* Occupant Name & Interactive Actions */}
+            {/* Footer: Random Role Notice + Host Bot Controls */}
             <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
-              <div className="min-w-0">
-                {isEmpty ? (
-                  <p className="text-xs italic text-slate-500">
-                    Awaiting player or AI assignment
-                  </p>
-                ) : (
-                  <p className="truncate text-sm font-medium text-slate-200">
-                    {slot.displayName}
-                  </p>
-                )}
-              </div>
+              <p className="truncate font-mono text-[10px] text-slate-400">
+                {isEmpty
+                  ? "Invite a friend or fill with AI"
+                  : "Role classified · Assigned randomly at start"}
+              </p>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                {!isHuman && (
-                  <button
-                    type="button"
-                    onClick={() => onClaimSlot(slot.slotIndex)}
-                    className="rounded-md border border-white/10 bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-amber-400/40 hover:bg-amber-500/15 hover:text-amber-200 cursor-pointer"
-                  >
-                    Claim Role
-                  </button>
-                )}
-
-                {isHost && !isHuman && !isSoloMode && (
-                  <button
-                    type="button"
-                    onClick={() => onToggleBotSlot(slot.slotIndex)}
-                    title={isBot ? "Remove AI Bot" : "Assign AI Bot"}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
-                      isBot
-                        ? "border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
-                        : "border-sky-400/25 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
-                    }`}
-                  >
-                    {isBot ? (
-                      <>
-                        <UserMinus className="h-3 w-3" />
-                        Clear
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="h-3 w-3" />
-                        Bot
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
+              {isHost && !isHuman && !isSoloMode && (
+                <button
+                  type="button"
+                  onClick={() => onToggleBotSlot(slot.slotIndex)}
+                  title={isBot ? "Remove AI Bot" : "Assign AI Bot"}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    isBot
+                      ? "border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                      : "border-sky-400/25 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
+                  }`}
+                >
+                  {isBot ? (
+                    <>
+                      <UserMinus className="h-3 w-3" />
+                      Clear
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-3 w-3" />
+                      Bot
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         );

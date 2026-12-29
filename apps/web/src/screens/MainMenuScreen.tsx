@@ -1,6 +1,5 @@
 import {
   Bot,
-  Box,
   Compass,
   Globe,
   KeyRound,
@@ -18,7 +17,6 @@ interface MainMenuScreenProps {
   serverHealth: ServerHealthStatus;
   busyAction: string | null;
   errorMessage: string | null;
-  onLaunch3DPrototype: () => void;
   onStartSolo: () => void;
   onGoCreateRoom: () => void;
   onGoJoinRoom: () => void;
@@ -31,7 +29,6 @@ export function MainMenuScreen({
   serverHealth,
   busyAction,
   errorMessage,
-  onLaunch3DPrototype,
   onStartSolo,
   onGoCreateRoom,
   onGoJoinRoom,
@@ -111,41 +108,6 @@ export function MainMenuScreen({
           {errorMessage}
         </div>
       )}
-
-      {/* Featured 3D Horror Prototype Launch Banner (Stage 3A) */}
-      <section className="flex flex-col gap-4 rounded-2xl border border-amber-400/45 bg-gradient-to-r from-amber-500/18 via-[#121725] to-rose-500/12 p-6 sm:flex-row sm:items-center sm:justify-between shadow-xl">
-        <div className="flex items-start gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-amber-400/50 bg-amber-500/20 text-amber-300">
-            <Box className="h-6 w-6" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-amber-500/25 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-amber-200">
-                New · Stage 3A Playable 3D
-              </span>
-              <span className="font-mono text-[10px] text-slate-400">
-                WASD · Mouse · Space · E Interact · N Notebook
-              </span>
-            </div>
-            <h2 className="mt-1.5 font-display text-2xl font-semibold text-[#f7f2e7]">
-              Explore 3D Horror Prototype — Kestrel Hollow Archivist House
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-300">
-              Walk around in 3D with a stylized blocky detective avatar, toggle 1st/3rd-person
-              camera, open drawers, unlock the cellar door, inspect rotatable clues, and record
-              private notes in your 5-tab Detective Notebook.
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={onLaunch3DPrototype}
-          className="shrink-0 rounded-xl bg-amber-500 px-5 py-3 text-xs font-semibold uppercase tracking-wider text-slate-950 transition hover:bg-amber-400 cursor-pointer"
-        >
-          Enter 3D Prototype →
-        </button>
-      </section>
 
       {/* Primary Action Cards */}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">

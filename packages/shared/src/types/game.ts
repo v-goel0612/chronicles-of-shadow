@@ -1,5 +1,5 @@
 /**
- * Core multiplayer, room configuration, and gameplay phase contracts.
+ * Core multiplayer, room configuration, gameplay phase, and 3D world synchronization contracts.
  * Shared between the Colyseus server and React web client.
  */
 
@@ -27,6 +27,16 @@ export type SlotControlType = "empty" | "human" | "bot";
 
 export type ConnectionStatus = "connected" | "disconnected" | "ai";
 
+export interface AvatarTransformPayload {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  isMoving: boolean;
+  isSprinting: boolean;
+  isJumping: boolean;
+}
+
 export interface LobbySlotView {
   slotIndex: number;
   controlType: SlotControlType;
@@ -40,6 +50,14 @@ export interface LobbySlotView {
   archetypeTitle: string;
   archetypeCode: string;
   accentColor: string;
+  // Synchronized 3D world avatar transform
+  posX: number;
+  posY: number;
+  posZ: number;
+  rotY: number;
+  isMoving: boolean;
+  isSprinting: boolean;
+  isJumping: boolean;
 }
 
 export interface RoomSettings {
@@ -166,6 +184,32 @@ export interface PublicCaseBriefing {
 }
 
 /**
+ * Server-authoritative clue unlocked ONLY for players who discovered it
+ * in the 3D environment or had another player deliberately share it with them.
+ */
+export type WorldClueVisualType = "ledger" | "watch" | "cassette" | "photo";
+
+export interface WorldCluePayload {
+  id: string;
+  title: string;
+  category: "document" | "physical" | "recording" | "photograph";
+  eraLabel: string;
+  timestampLabel: string;
+  locationName: string;
+  summary: string;
+  detailedContent: string;
+  visualType: WorldClueVisualType;
+  grantsCellarKey?: boolean;
+  sharedByName?: string;
+  isNewDiscovery?: boolean;
+}
+
+export interface WorldFeedbackPayload {
+  kind: "locked" | "unlocked" | "info" | "shared";
+  message: string;
+}
+
+/**
  * Strongly-typed message names exchanged between client and Colyseus MysteryRoom.
  */
 export const ROOM_MESSAGES = {
@@ -181,5 +225,15 @@ export const ROOM_MESSAGES = {
   RETURN_TO_LOBBY: "match:return_to_lobby",
   PRIVATE_DOSSIER: "match:private_dossier",
   PUBLIC_BRIEFING: "match:public_briefing",
+  // Stage 3B: Live 3D multiplayer & server-controlled clue discovery
+  MOVE_AVATAR: "world:move_avatar",
+  INSPECT_OBJECT: "world:inspect_object",
+  INTERACT_DOOR: "world:interact_door",
+  SHARE_CLUE: "world:share_clue",
+  CLUE_DISCOVERED: "world:clue_discovered",
+  WORLD_FEEDBACK: "world:interact_feedback",
+  // Private per-player notebook sync for reconnect recovery
+  SAVE_NOTEBOOK: "notebook:save",
+  RESTORE_NOTEBOOK: "notebook:restore",
   SYSTEM_NOTICE: "room:system_notice",
 } as const;

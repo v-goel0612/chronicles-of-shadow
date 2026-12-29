@@ -1,12 +1,12 @@
 import { ArraySchema, Schema, type } from "@colyseus/schema";
 
 /**
- * Publicly synchronized representation of one of the 8 match character slots.
+ * Publicly synchronized representation of one of the 8 match character slots,
+ * including live 3D world position, facing yaw, and locomotion flags.
  *
  * SECURITY RULE:
- * Never place private secrets, hidden personal objectives, or mystery solutions
- * on Colyseus Schema classes, because Colyseus broadcasts Schema state to every
- * connected client in the room.
+ * Never place private secrets, hidden personal objectives, discovered clue lists,
+ * private notebooks, or mystery solutions on Colyseus Schema classes.
  */
 export class LobbySlotState extends Schema {
   @type("number") slotIndex: number = 0;
@@ -21,6 +21,15 @@ export class LobbySlotState extends Schema {
   @type("string") archetypeTitle: string = "";
   @type("string") archetypeCode: string = "";
   @type("string") accentColor: string = "#d99b43";
+
+  // Synchronized 3D world avatar transform
+  @type("number") posX: number = 0;
+  @type("number") posY: number = 0;
+  @type("number") posZ: number = 5.2;
+  @type("number") rotY: number = Math.PI;
+  @type("boolean") isMoving: boolean = false;
+  @type("boolean") isSprinting: boolean = false;
+  @type("boolean") isJumping: boolean = false;
 }
 
 /**
@@ -42,5 +51,11 @@ export class MysteryRoomState extends Schema {
   @type("string") caseInstanceId: string = "";
   @type("number") phaseEndsAt: number = 0;
   @type("string") statusMessage: string = "Waiting for investigators to assemble.";
+
+  // Shared physical 3D world states (never contain clue text or private secrets)
+  @type("boolean") drawerOpen: boolean = false;
+  @type("boolean") cellarDoorUnlocked: boolean = false;
+  @type("boolean") cellarDoorOpen: boolean = false;
+
   @type([LobbySlotState]) slots = new ArraySchema<LobbySlotState>();
 }

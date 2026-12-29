@@ -8,6 +8,7 @@ import {
   Link2,
   Lock,
   Plus,
+  Share2,
   StickyNote,
   Trash2,
   Users,
@@ -16,13 +17,15 @@ import {
 import type { PrototypeClue } from "../../engine3d/prototypeClues";
 import type { NotebookSection, PersonalNote } from "./useNotebookStore";
 
+export type NotebookClueItem = PrototypeClue & { sharedByName?: string };
+
 interface DetectiveNotebookProps {
   isOpen: boolean;
   onClose: () => void;
   playerName: string;
   caseTitle: string;
   eras: string[];
-  discoveredClues: PrototypeClue[];
+  discoveredClues: NotebookClueItem[];
   notes: PersonalNote[];
   clueObservations: Record<string, string>;
   lastSavedAt: string;
@@ -35,6 +38,7 @@ interface DetectiveNotebookProps {
   onSetClueObservation: (clueId: string, observation: string) => void;
   onExport: () => void;
   onReinspectClue?: (clue: PrototypeClue) => void;
+  onShareClue?: (clueId: string) => void;
 }
 
 const TABS: { id: NotebookSection; label: string; icon: typeof StickyNote }[] = [
@@ -66,6 +70,7 @@ export function DetectiveNotebook({
   onSetClueObservation,
   onExport,
   onReinspectClue,
+  onShareClue,
 }: DetectiveNotebookProps) {
   const [activeTab, setActiveTab] = useState<NotebookSection>("evidence");
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
@@ -199,6 +204,11 @@ export function DetectiveNotebook({
                             <span className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] uppercase text-slate-300">
                               {clue.category}
                             </span>
+                            {clue.sharedByName && (
+                              <span className="rounded bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] text-sky-300">
+                                Shared by {clue.sharedByName}
+                              </span>
+                            )}
                             <span className="font-mono text-[11px] text-slate-400">
                               {clue.locationName}
                             </span>
@@ -208,15 +218,28 @@ export function DetectiveNotebook({
                           </h3>
                         </div>
 
-                        {onReinspectClue && (
-                          <button
-                            type="button"
-                            onClick={() => onReinspectClue(clue)}
-                            className="rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-amber-400/40 hover:text-amber-200 cursor-pointer"
-                          >
-                            Inspect 3D Object
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {onShareClue && (
+                            <button
+                              type="button"
+                              onClick={() => onShareClue(clue.id)}
+                              title="Share this clue (your personal notes stay private)"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/25 cursor-pointer"
+                            >
+                              <Share2 className="h-3.5 w-3.5" />
+                              Share Clue
+                            </button>
+                          )}
+                          {onReinspectClue && (
+                            <button
+                              type="button"
+                              onClick={() => onReinspectClue(clue)}
+                              className="rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-amber-400/40 hover:text-amber-200 cursor-pointer"
+                            >
+                              Inspect 3D Object
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <p className="text-xs leading-relaxed text-slate-300">{clue.summary}</p>

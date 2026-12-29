@@ -1,18 +1,48 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import * as THREE from "three";
+import type {
+  AvatarTransformPayload,
+  LobbySlotView,
+  WorldCluePayload,
+  WorldFeedbackPayload,
+} from "@mystery/shared";
 import { soundEngine } from "../audio/SoundEngine";
 import { GameHudOverlay, type HudPlayerEntry } from "../components/hud/GameHudOverlay";
-import { DetectiveNotebook } from "../components/notebook/DetectiveNotebook";
-import { useNotebookStore } from "../components/notebook/useNotebookStore";
+import {
+  DetectiveNotebook,
+  type NotebookClueItem,
+} from "../components/notebook/DetectiveNotebook";
+import { useNotebookStore, type NotebookData } from "../components/notebook/useNotebookStore";
 import { InspectionModal } from "../engine3d/InspectionModal";
 import { PlayerController, type CameraMode } from "../engine3d/PlayerController";
+import { RemoteAvatar } from "../engine3d/RemoteAvatar";
 import {
   ForgottenHouseScene,
   getHouseColliders,
   type ActivePrompt,
 } from "../engine3d/environments/ForgottenHouseScene";
 import { PROTOTYPE_CLUES, type PrototypeClue } from "../engine3d/prototypeClues";
+
+export interface LiveMultiplayer3DConfig {
+  mySessionId: string;
+  mySlotIndex: number;
+  initialSpawn: [number, number, number];
+  remoteSlots: LobbySlotView[];
+  drawerOpen: boolean;
+  cellarDoorUnlocked: boolean;
+  cellarDoorOpen: boolean;
+  serverDiscoveredClues: WorldCluePayload[];
+  latestServerClue: WorldCluePayload | null;
+  latestServerFeedback: WorldFeedbackPayload | null;
+  restoredNotebookBackup: NotebookData | null;
+  onSendTransform: (payload: AvatarTransformPayload) => void;
+  onInspectObject: (clueId: string) => void;
+  onInteractDoor: (doorId: string) => void;
+  onShareClue: (clueId: string) => void;
+  onSaveNotebookBackup: (data: NotebookData) => void;
+  onConsumeLatestClue: () => void;
+}
 
 interface Prototype3DScreenProps {
   playerName: string;
@@ -22,16 +52,42 @@ interface Prototype3DScreenProps {
   caseTitle?: string;
   players?: HudPlayerEntry[];
   hasDossier?: boolean;
+  hasBriefing?: boolean;
+  isHost?: boolean;
+  externalOverlayOpen?: boolean;
   onOpenDossier?: () => void;
+  onOpenBriefing?: () => void;
+  onReturnToLobby?: () => void;
   onExit: () => void;
   exitLabel?: string;
+  multiplayer?: LiveMultiplayer3DConfig;
+}
+
+function toNotebookClue(payload: WorldCluePayload): NotebookClueItem {
+  const matchingStatic = PROTOTYPE_CLUES.find((c) => c.id === payload.id);
+  return {
+    id: payload.id,
+    title: payload.title,
+    category: payload.category,
+    eraLabel: payload.eraLabel,
+    timestampLabel: payload.timestampLabel,
+    locationName: payload.locationName,
+    promptLabel: matchingStatic?.promptLabel ?? `Inspect ${payload.title}`,
+    position: matchingStatic?.position ?? [0, 1, 0],
+    interactRadius: matchingStatic?.interactRadius ?? 2.3,
+    summary: payload.summary,
+    detailedContent: payload.detailedContent,
+    visualType: payload.visualType,
+    grantsCellarKey: payload.grantsCellarKey,
+    sharedByName: payload.sharedByName,
+  };
 }
 
 /**
- * Playable Stage 3A 3D Horror Mystery Prototype.
- * Combines Three.js / React Three Fiber 3D house exploration, Roblox-inspired blocky avatar,
- * smooth follow + first-person camera, interactive clues, procedural Web Audio, and the
- * private 5-tab Detective Notebook.
+ * Playable 3D Horror Investigation Arena.
+ * Supports BOTH:
+ * - Standalone offline Stage 3A Prototype (from Main Menu)
+ * - Live Colyseus Stage 3B Multiplayer (synced remote human & AI avatars + server-authoritative clues)
  */
 export function Prototype3DScreen({
   playerName,
@@ -41,44 +97,75 @@ export function Prototype3DScreen({
   caseTitle = "The 33-Year Bell — Archivist House",
   players,
   hasDossier = false,
+  hasBriefing = false,
+  isHost = false,
+  externalOverlayOpen = false,
   onOpenDossier,
+  onOpenBriefing,
+  onReturnToLobby,
   onExit,
   exitLabel = "Exit 3D",
+  multiplayer,
 }: Prototype3DScreenProps) {
-  const playerPosRef = useRef(new THREE.Vector3(0, 0, 5.2));
+  const isLiveMultiplayer = Boolean(multiplayer);
+  const initialSpawn: [number, number, number] = multiplayer?.initialSpawn ?? [0, 0, 5.2];
+
+  const playerPosRef = useRef(new THREE.Vector3(...initialSpawn));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [cameraMode, setCameraMode] = useState<CameraMode>("third_person");
   const [pointerLocked, setPointerLocked] = useState(false);
 
-  const [discoveredClueIds, setDiscoveredClueIds] = useState<string[]>([]);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [hasCellarKey, setHasCellarKey] = useState(false);
-  const [cellarDoorUnlocked, setCellarDoorUnlocked] = useState(false);
-  const [cellarDoorOpen, setCellarDoorOpen] = useState(false);
+  // Local state (used only in standalone offline prototype mode)
+  const [localDiscoveredIds, setLocalDiscoveredIds] = useState<string[]>([]);
+  const [localDrawerOpen, setLocalDrawerOpen] = useState(false);
+  const [localHasCellarKey, setLocalHasCellarKey] = useState(false);
+  const [localCellarUnlocked, setLocalCellarUnlocked] = useState(false);
+  const [localCellarOpen, setLocalCellarOpen] = useState(false);
 
   const [activePrompt, setActivePrompt] = useState<ActivePrompt | null>(null);
   const [inspectingClue, setInspectingClue] = useState<PrototypeClue | null>(null);
   const [notebookOpen, setNotebookOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(
-    "Explore the Archivist House · Approach glowing objects and press E to inspect.",
+    isLiveMultiplayer
+      ? "Live 3D Multiplayer Active · Other investigators & AI suspects are roaming the house."
+      : "Explore the Archivist House · Approach glowing objects and press E to inspect.",
   );
 
-  // Sync audio UI state with SoundEngine
+  // Audio UI state synced with SoundEngine
   const initialAudio = soundEngine.getState();
   const [musicEnabled, setMusicEnabled] = useState(initialAudio.musicEnabled);
   const [sfxEnabled, setSfxEnabled] = useState(initialAudio.sfxEnabled);
   const [musicVolume, setMusicVolume] = useState(initialAudio.musicVolume);
   const [sfxVolume, setSfxVolume] = useState(initialAudio.sfxVolume);
 
-  const notebook = useNotebookStore(playerName, matchKey);
+  const notebook = useNotebookStore(playerName, matchKey, {
+    onBackupChange: multiplayer?.onSaveNotebookBackup,
+    restoredBackup: multiplayer?.restoredNotebookBackup,
+  });
+
+  // Resolve effective world state (server-authoritative in multiplayer, local in standalone)
+  const drawerOpen = multiplayer ? multiplayer.drawerOpen : localDrawerOpen;
+  const cellarDoorUnlocked = multiplayer ? multiplayer.cellarDoorUnlocked : localCellarUnlocked;
+  const cellarDoorOpen = multiplayer ? multiplayer.cellarDoorOpen : localCellarOpen;
+
+  const discoveredClues: NotebookClueItem[] = useMemo(() => {
+    if (multiplayer) {
+      return multiplayer.serverDiscoveredClues.map(toNotebookClue);
+    }
+    return PROTOTYPE_CLUES.filter((c) => localDiscoveredIds.includes(c.id));
+  }, [multiplayer, localDiscoveredIds]);
+
+  const discoveredClueIds = useMemo(
+    () => discoveredClues.map((c) => c.id),
+    [discoveredClues],
+  );
+
+  const hasCellarKey = multiplayer
+    ? multiplayer.serverDiscoveredClues.some((c) => c.grantsCellarKey)
+    : localHasCellarKey;
 
   const colliders = useMemo(() => getHouseColliders(cellarDoorOpen), [cellarDoorOpen]);
-
-  const discoveredClues = useMemo(
-    () => PROTOTYPE_CLUES.filter((c) => discoveredClueIds.includes(c.id)),
-    [discoveredClueIds],
-  );
 
   const rosterPlayers: HudPlayerEntry[] = useMemo(
     () =>
@@ -97,19 +184,65 @@ export function Prototype3DScreen({
 
   useEffect(() => {
     if (!toastMessage) return;
-    const id = window.setTimeout(() => setToastMessage(null), 4200);
+    const id = window.setTimeout(() => setToastMessage(null), 4500);
     return () => window.clearTimeout(id);
   }, [toastMessage]);
+
+  // Open Inspection Modal & play SFX when server confirms a private clue discovery
+  useEffect(() => {
+    const incoming = multiplayer?.latestServerClue;
+    if (!incoming) return;
+
+    if (incoming.isNewDiscovery) {
+      soundEngine.playDiscovery();
+    } else {
+      soundEngine.playInteract();
+    }
+
+    if (incoming.sharedByName) {
+      showToast(`${incoming.sharedByName} shared evidence with you: ${incoming.title}`);
+    } else {
+      setInspectingClue(toNotebookClue(incoming));
+      if (incoming.isNewDiscovery) {
+        showToast(`Server Verified Discovery · Added to your private Notebook: ${incoming.title}`);
+      }
+    }
+
+    multiplayer.onConsumeLatestClue();
+  }, [multiplayer, showToast]);
+
+  // React to server-authoritative door/world feedback
+  useEffect(() => {
+    const fb = multiplayer?.latestServerFeedback;
+    if (!fb) return;
+
+    if (fb.kind === "locked") soundEngine.playLocked();
+    else if (fb.kind === "unlocked") soundEngine.playUnlock();
+    else soundEngine.playInteract();
+
+    showToast(fb.message);
+  }, [multiplayer?.latestServerFeedback, showToast]);
 
   const handleInteract = useCallback(() => {
     if (!activePrompt) return;
 
+    // LIVE MULTIPLAYER PATH: Server validates proximity, key ownership & clue permissions
+    if (multiplayer) {
+      if (activePrompt.kind === "door") {
+        multiplayer.onInteractDoor(activePrompt.id);
+      } else if (activePrompt.kind === "clue" && activePrompt.clue) {
+        multiplayer.onInspectObject(activePrompt.clue.id);
+      }
+      return;
+    }
+
+    // STANDALONE OFFLINE PROTOTYPE PATH
     if (activePrompt.kind === "door") {
-      if (!cellarDoorUnlocked) {
-        if (hasCellarKey) {
+      if (!localCellarUnlocked) {
+        if (localHasCellarKey) {
           soundEngine.playUnlock();
-          setCellarDoorUnlocked(true);
-          setCellarDoorOpen(true);
+          setLocalCellarUnlocked(true);
+          setLocalCellarOpen(true);
           showToast("Unlocked the Cellar Archive Door using the Iron Key!");
         } else {
           soundEngine.playLocked();
@@ -117,24 +250,23 @@ export function Prototype3DScreen({
         }
       } else {
         soundEngine.playInteract();
-        setCellarDoorOpen((prev) => !prev);
+        setLocalCellarOpen((prev) => !prev);
       }
       return;
     }
 
     if (activePrompt.kind === "clue" && activePrompt.clue) {
       const clue = activePrompt.clue;
-
       if (clue.id === "clue-2052-watch") {
-        setDrawerOpen(true);
+        setLocalDrawerOpen(true);
       }
 
-      const isNew = !discoveredClueIds.includes(clue.id);
+      const isNew = !localDiscoveredIds.includes(clue.id);
       if (isNew) {
         soundEngine.playDiscovery();
-        setDiscoveredClueIds((prev) => [...prev, clue.id]);
+        setLocalDiscoveredIds((prev) => [...prev, clue.id]);
         if (clue.grantsCellarKey) {
-          setHasCellarKey(true);
+          setLocalHasCellarKey(true);
         }
         showToast(`New Evidence Added to Notebook: ${clue.title}`);
       } else {
@@ -143,7 +275,14 @@ export function Prototype3DScreen({
 
       setInspectingClue(clue);
     }
-  }, [activePrompt, cellarDoorUnlocked, discoveredClueIds, hasCellarKey, showToast]);
+  }, [
+    activePrompt,
+    localCellarUnlocked,
+    localDiscoveredIds,
+    localHasCellarKey,
+    multiplayer,
+    showToast,
+  ]);
 
   const toggleMusic = useCallback(() => {
     const next = !musicEnabled;
@@ -151,7 +290,6 @@ export function Prototype3DScreen({
     soundEngine.setMusicEnabled(next, "the-forgotten-town");
   }, [musicEnabled]);
 
-  // Global keyboard shortcuts (E = Interact, N = Notebook, V = Camera, M = Music, Escape = Close UI)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -182,7 +320,7 @@ export function Prototype3DScreen({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleInteract, inspectingClue, notebookOpen, toggleMusic]);
 
-  const controlsSuspended = Boolean(inspectingClue || notebookOpen);
+  const controlsSuspended = Boolean(inspectingClue || notebookOpen || externalOverlayOpen);
 
   return (
     <div className="fixed inset-0 z-30 bg-[#05070d] select-none">
@@ -194,7 +332,11 @@ export function Prototype3DScreen({
           canvasRef.current = gl.domElement;
         }}
         onDoubleClick={() => {
-          if (!controlsSuspended && canvasRef.current && document.pointerLockElement !== canvasRef.current) {
+          if (
+            !controlsSuspended &&
+            canvasRef.current &&
+            document.pointerLockElement !== canvasRef.current
+          ) {
             void canvasRef.current.requestPointerLock?.();
           }
         }}
@@ -209,14 +351,22 @@ export function Prototype3DScreen({
           onActivePromptChange={setActivePrompt}
         />
 
+        {/* Local Controllable Detective Character */}
         <PlayerController
+          initialPosition={initialSpawn}
           accentColor={accentColor}
           colliders={colliders}
           cameraMode={cameraMode}
           controlsSuspended={controlsSuspended}
           playerPosRef={playerPosRef}
           onPointerLockChange={setPointerLocked}
+          onTransformSync={multiplayer?.onSendTransform}
         />
+
+        {/* Live Synchronized Remote Human Players & Roaming AI Suspects */}
+        {multiplayer?.remoteSlots.map((slot) => (
+          <RemoteAvatar key={slot.slotIndex} slot={slot} />
+        ))}
       </Canvas>
 
       {/* Roblox-Inspired Dark Horror HUD */}
@@ -224,7 +374,11 @@ export function Prototype3DScreen({
         playerName={playerName}
         roleTitle={roleTitle}
         accentColor={accentColor}
-        locationTitle="Kestrel Hollow · Archivist House"
+        locationTitle={
+          isLiveMultiplayer
+            ? "LIVE MULTIPLAYER · Archivist House"
+            : "Kestrel Hollow · Archivist House"
+        }
         cameraMode={cameraMode}
         pointerLocked={pointerLocked}
         discoveredCount={discoveredClueIds.length}
@@ -238,6 +392,8 @@ export function Prototype3DScreen({
         musicVolume={musicVolume}
         sfxVolume={sfxVolume}
         hasDossier={hasDossier}
+        hasBriefing={hasBriefing}
+        isHost={isHost}
         onToggleCameraMode={() =>
           setCameraMode((prev) => (prev === "third_person" ? "first_person" : "third_person"))
         }
@@ -246,6 +402,8 @@ export function Prototype3DScreen({
           setNotebookOpen(true);
         }}
         onOpenDossier={onOpenDossier}
+        onOpenBriefing={onOpenBriefing}
+        onReturnToLobby={onReturnToLobby}
         onToggleMusic={toggleMusic}
         onToggleSfx={() => {
           const next = !sfxEnabled;
@@ -298,6 +456,7 @@ export function Prototype3DScreen({
           setNotebookOpen(false);
           setInspectingClue(clue);
         }}
+        onShareClue={multiplayer?.onShareClue}
       />
     </div>
   );

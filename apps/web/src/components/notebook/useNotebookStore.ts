@@ -50,7 +50,14 @@ function loadNotebook(storageKey: string): NotebookData {
  * Private per-player, per-match Detective Notebook state with automatic saving.
  * Never transmitted to other players, host, or AI characters.
  */
-export function useNotebookStore(playerKey: string, matchKey: string) {
+export function useNotebookStore(
+  playerKey: string,
+  matchKey: string,
+  options?: {
+    onBackupChange?: (data: NotebookData) => void;
+    restoredBackup?: NotebookData | null;
+  },
+) {
   const storageKey = buildStorageKey(playerKey, matchKey);
   const [data, setData] = useState<NotebookData>(() => loadNotebook(storageKey));
   const [lastSavedAt, setLastSavedAt] = useState<string>("");
@@ -60,15 +67,33 @@ export function useNotebookStore(playerKey: string, matchKey: string) {
     setData(loadNotebook(storageKey));
   }, [storageKey]);
 
+  // Apply private server backup if restored after a mid-match reconnect
+  useEffect(() => {
+    if (!options?.restoredBackup) return;
+    const restored = options.restoredBackup;
+    if (Array.isArray(restored.notes) && restored.clueObservations) {
+      setData(restored);
+    }
+  }, [options?.restoredBackup]);
+
   // Auto-save whenever notes or clue observations change
   useEffect(() => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(data));
-      setLastSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+      setLastSavedAt(
+        new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+      );
     } catch {
       // Ignore quota / privacy mode failures
     }
-  }, [data, storageKey]);
+
+    if (options?.onBackupChange) {
+      const timer = window.setTimeout(() => {
+        options.onBackupChange?.(data);
+      }, 600);
+      return () => window.clearTimeout(timer);
+    }
+  }, [data, storageKey, options?.onBackupChange]);
 
   const createNote = useCallback(
     (section: Exclude<NotebookSection, "evidence">, eraTag?: string): PersonalNote => {

@@ -18,7 +18,6 @@ interface LobbyScreenProps {
   notices: string[];
   onLeaveRoom: () => void;
   onToggleReady: () => void;
-  onClaimSlot: (slotIndex: number) => void;
   onToggleBotSlot: (slotIndex: number) => void;
   onFillAllBots: () => void;
   onClearAllBots: () => void;
@@ -34,7 +33,6 @@ export function LobbyScreen({
   notices,
   onLeaveRoom,
   onToggleReady,
-  onClaimSlot,
   onToggleBotSlot,
   onFillAllBots,
   onClearAllBots,
@@ -173,9 +171,14 @@ export function LobbyScreen({
             currentSessionId={snapshot.sessionId}
             isHost={isHost}
             isSoloMode={isSolo}
-            onClaimSlot={onClaimSlot}
             onToggleBotSlot={onToggleBotSlot}
           />
+
+          <p className="rounded-xl border border-white/[0.08] bg-[#0a0e16]/80 px-4 py-2.5 text-[11px] text-slate-400">
+            {isSolo
+              ? "Solo Mode: All 8 roles are shuffled randomly when you start, with an AI character selected as the culprit for you to uncover."
+              : "Multiplayer Rule: All 8 roles are assigned randomly at match start—and whenever AI bots fill empty slots, the culprit is always one of the human players."}
+          </p>
         </div>
 
         {/* Right Sidebar: Controls & Live Feed */}

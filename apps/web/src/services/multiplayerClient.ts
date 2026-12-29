@@ -1,6 +1,7 @@
 import { Client, type Room } from "colyseus.js";
 import {
   ROOM_MESSAGES,
+  type AvatarTransformPayload,
   type ConnectionStatus,
   type GameMode,
   type LobbySlotView,
@@ -31,6 +32,9 @@ export interface RoomSnapshot {
   caseInstanceId: string;
   phaseEndsAt: number;
   statusMessage: string;
+  drawerOpen: boolean;
+  cellarDoorUnlocked: boolean;
+  cellarDoorOpen: boolean;
   slots: LobbySlotView[];
 }
 
@@ -53,6 +57,13 @@ interface RawSlotSchema {
   archetypeTitle: string;
   archetypeCode: string;
   accentColor: string;
+  posX: number;
+  posY: number;
+  posZ: number;
+  rotY: number;
+  isMoving: boolean;
+  isSprinting: boolean;
+  isJumping: boolean;
 }
 
 interface RawRoomSchema {
@@ -71,6 +82,9 @@ interface RawRoomSchema {
   caseInstanceId: string;
   phaseEndsAt: number;
   statusMessage: string;
+  drawerOpen: boolean;
+  cellarDoorUnlocked: boolean;
+  cellarDoorOpen: boolean;
   slots: Iterable<RawSlotSchema>;
 }
 
@@ -93,6 +107,13 @@ export function extractRoomSnapshot(room: Room<RawRoomSchema>): RoomSnapshot {
         archetypeTitle: raw.archetypeTitle ?? "",
         archetypeCode: raw.archetypeCode ?? "",
         accentColor: raw.accentColor || "#d99b43",
+        posX: typeof raw.posX === "number" ? raw.posX : 0,
+        posY: typeof raw.posY === "number" ? raw.posY : 0,
+        posZ: typeof raw.posZ === "number" ? raw.posZ : 5.2,
+        rotY: typeof raw.rotY === "number" ? raw.rotY : Math.PI,
+        isMoving: Boolean(raw.isMoving),
+        isSprinting: Boolean(raw.isSprinting),
+        isJumping: Boolean(raw.isJumping),
       });
     }
   }
@@ -115,6 +136,9 @@ export function extractRoomSnapshot(room: Room<RawRoomSchema>): RoomSnapshot {
     caseInstanceId: s?.caseInstanceId ?? "",
     phaseEndsAt: s?.phaseEndsAt ?? 0,
     statusMessage: s?.statusMessage ?? "",
+    drawerOpen: Boolean(s?.drawerOpen),
+    cellarDoorUnlocked: Boolean(s?.cellarDoorUnlocked),
+    cellarDoorOpen: Boolean(s?.cellarDoorOpen),
     slots,
   };
 }
@@ -221,6 +245,26 @@ class MultiplayerClientService {
 
   returnToLobby(): void {
     this.activeRoom?.send(ROOM_MESSAGES.RETURN_TO_LOBBY);
+  }
+
+  sendAvatarTransform(transform: AvatarTransformPayload): void {
+    this.activeRoom?.send(ROOM_MESSAGES.MOVE_AVATAR, transform);
+  }
+
+  inspectObject(clueId: string): void {
+    this.activeRoom?.send(ROOM_MESSAGES.INSPECT_OBJECT, { clueId });
+  }
+
+  interactDoor(doorId: string): void {
+    this.activeRoom?.send(ROOM_MESSAGES.INTERACT_DOOR, { doorId });
+  }
+
+  shareClue(clueId: string): void {
+    this.activeRoom?.send(ROOM_MESSAGES.SHARE_CLUE, { clueId });
+  }
+
+  saveNotebookBackup(notebookData: unknown): void {
+    this.activeRoom?.send(ROOM_MESSAGES.SAVE_NOTEBOOK, notebookData);
   }
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import type { AvatarTransformPayload } from "@mystery/shared";
 import { soundEngine } from "../audio/SoundEngine";
 import { BlockyAvatar } from "./BlockyAvatar";
 import { resolveHorizontalCollision, type ColliderBox } from "./collision";
@@ -15,6 +16,7 @@ interface PlayerControllerProps {
   controlsSuspended: boolean;
   playerPosRef: MutableRefObject<THREE.Vector3>;
   onPointerLockChange?: (locked: boolean) => void;
+  onTransformSync?: (payload: AvatarTransformPayload) => void;
 }
 
 const WALK_SPEED = 4.4;
@@ -38,9 +40,12 @@ export function PlayerController({
   controlsSuspended,
   playerPosRef,
   onPointerLockChange,
+  onTransformSync,
 }: PlayerControllerProps) {
   const { camera, gl } = useThree();
   const groupRef = useRef<THREE.Group>(null);
+  const netSyncTimer = useRef(0);
+  const lastSentMoving = useRef(false);
 
   const keys = useRef<Record<string, boolean>>({});
   const pos = useRef(new THREE.Vector3(...initialPosition));
@@ -239,6 +244,25 @@ export function PlayerController({
       animState.isJumping !== nextJumping
     ) {
       setAnimState({ isMoving, isSprinting, isJumping: nextJumping });
+    }
+
+    // Throttled ~15Hz network transform sync for live Colyseus multiplayer
+    if (onTransformSync) {
+      netSyncTimer.current -= dt;
+      const stoppedNow = lastSentMoving.current && !isMoving;
+      if (netSyncTimer.current <= 0 || stoppedNow) {
+        netSyncTimer.current = 0.066;
+        lastSentMoving.current = isMoving;
+        onTransformSync({
+          x: Number(pos.current.x.toFixed(3)),
+          y: Number(pos.current.y.toFixed(3)),
+          z: Number(pos.current.z.toFixed(3)),
+          rotY: Number((cameraMode === "first_person" ? yaw.current : characterFacing.current).toFixed(3)),
+          isMoving,
+          isSprinting,
+          isJumping: nextJumping,
+        });
+      }
     }
 
     // 3. Camera positioning (Third-Person Follow vs First-Person Eye Level)
