@@ -1,27 +1,54 @@
 /**
  * Pluggable AI character backend interfaces.
- * Supports running a zero-cost deterministic MockAIProvider during development
- * and swapping in Gemini, OpenAI, or other LLM APIs on the server later.
+ * Supports a rich bounded-cognitive MockAIProvider during development
+ * and live Gemini / OpenAI adapters on the server with strict knowledge gating.
  */
 
 import type { CharacterProfile } from "./character.js";
+import type { InterrogationEmotionalState } from "./game.js";
 
 export type AIProviderMode = "mock" | "gemini" | "openai";
 
+export interface CharacterRelationshipContext {
+  targetName: string;
+  targetRole: string;
+  publicLabel: string;
+  hiddenTension: string;
+  trust: number;
+}
+
+export interface CharacterKnowledgeContext {
+  eraLabel: string;
+  timestampLabel: string;
+  title: string;
+  summary: string;
+}
+
 export interface CharacterTurnContext {
   character: CharacterProfile;
-  /** Strictly filtered statements & clues the AI character is allowed to know right now. */
+  archetypeTitle: string;
+  alibiSummary: string;
+  /** Strictly filtered facts & witnessed events ONLY this character knows. */
   permittedFacts: string[];
-  /** Clues the player just presented during interrogation, if any. */
+  witnessedEvents: CharacterKnowledgeContext[];
+  relationships: CharacterRelationshipContext[];
+  privateSecretTitle: string;
+  privateSecretSummary: string;
+  secretAlreadyRevealed: boolean;
+  /** Clue the player just presented during interrogation, if any. */
   presentedClueIds: string[];
+  presentedClueTitle?: string;
+  presentedClueSummary?: string;
+  askerSlotIndex: number;
   askerName: string;
+  currentTrust: number;
   playerMessage: string;
   currentPhase: string;
 }
 
 export interface CharacterTurnResult {
   replyText: string;
-  emotionalState: "calm" | "guarded" | "evasive" | "rattled" | "defensive";
+  emotionalState: InterrogationEmotionalState;
   stressDelta: number;
   trustDelta: number;
   unlockedSecretIds: string[];

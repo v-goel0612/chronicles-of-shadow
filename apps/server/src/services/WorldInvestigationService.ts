@@ -194,6 +194,7 @@ export class WorldInvestigationService {
   private readonly discoveredBySlot = new Map<number, Set<string>>();
   private readonly keysBySlot = new Map<number, Set<string>>();
   private readonly botNavBySlot = new Map<number, BotNavigationState>();
+  private readonly pausedBotSlots = new Set<number>();
   private readonly privateNotebooksBySlot = new Map<number, unknown>();
 
   private getActiveClueSet(): ServerWorldClue[] {
@@ -207,6 +208,7 @@ export class WorldInvestigationService {
     this.discoveredBySlot.clear();
     this.keysBySlot.clear();
     this.botNavBySlot.clear();
+    this.pausedBotSlots.clear();
 
     state.drawerOpen = false;
     state.cellarDoorUnlocked = false;
@@ -241,6 +243,12 @@ export class WorldInvestigationService {
 
     for (const slot of state.slots) {
       if (!slot || slot.controlType !== "bot") continue;
+
+      if (this.pausedBotSlots.has(slot.slotIndex)) {
+        slot.isMoving = false;
+        slot.isSprinting = false;
+        continue;
+      }
 
       let nav = this.botNavBySlot.get(slot.slotIndex);
       if (!nav) {
@@ -406,6 +414,24 @@ export class WorldInvestigationService {
     };
   }
 
+  pauseBotForInterrogation(botSlot: LobbySlotState, askerX: number, askerZ: number): void {
+    this.pausedBotSlots.add(botSlot.slotIndex);
+    botSlot.isMoving = false;
+    botSlot.isSprinting = false;
+    botSlot.rotY = Math.atan2(askerX - botSlot.posX, askerZ - botSlot.posZ);
+  }
+
+  resumeBotAfterInterrogation(botSlotIndex: number): void {
+    this.pausedBotSlots.delete(botSlotIndex);
+  }
+
+  getOwnedCluePayload(slotIndex: number, clueId: string): WorldCluePayload | null {
+    const owned = this.discoveredBySlot.get(slotIndex)?.has(clueId) ?? false;
+    if (!owned) return null;
+    const clue = this.getActiveClueSet().find((c) => c.id === clueId);
+    return clue ? this.toPayload(clue, false) : null;
+  }
+
   getDiscoveredPayloadsForSlot(slotIndex: number): WorldCluePayload[] {
     const ids = this.discoveredBySlot.get(slotIndex);
     if (!ids) return [];
@@ -426,6 +452,7 @@ export class WorldInvestigationService {
     this.discoveredBySlot.clear();
     this.keysBySlot.clear();
     this.botNavBySlot.clear();
+    this.pausedBotSlots.clear();
     this.privateNotebooksBySlot.clear();
   }
 

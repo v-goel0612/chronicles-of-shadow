@@ -266,6 +266,22 @@ class MultiplayerClientService {
   saveNotebookBackup(notebookData: unknown): void {
     this.activeRoom?.send(ROOM_MESSAGES.SAVE_NOTEBOOK, notebookData);
   }
+
+  openInterrogation(targetSlotIndex: number): void {
+    this.activeRoom?.send(ROOM_MESSAGES.OPEN_INTERROGATION, { targetSlotIndex });
+  }
+
+  askCharacter(targetSlotIndex: number, question: string, presentedClueId?: string): void {
+    this.activeRoom?.send(ROOM_MESSAGES.ASK_CHARACTER, {
+      targetSlotIndex,
+      question,
+      presentedClueId,
+    });
+  }
+
+  closeInterrogation(): void {
+    this.activeRoom?.send(ROOM_MESSAGES.CLOSE_INTERROGATION);
+  }
 }
 
 export const multiplayerClient = new MultiplayerClientService();

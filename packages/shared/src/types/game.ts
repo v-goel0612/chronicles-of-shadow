@@ -209,6 +209,36 @@ export interface WorldFeedbackPayload {
   message: string;
 }
 
+export type InterrogationEmotionalState =
+  | "calm"
+  | "guarded"
+  | "evasive"
+  | "rattled"
+  | "defensive";
+
+export interface InterrogationTurnMessage {
+  id: string;
+  speaker: "player" | "character";
+  speakerName: string;
+  text: string;
+  presentedClueTitle?: string;
+  emotionalState?: InterrogationEmotionalState;
+  timestampIso: string;
+}
+
+export interface InterrogationSessionPayload {
+  targetSlotIndex: number;
+  characterName: string;
+  archetypeTitle: string;
+  archetypeCode: string;
+  accentColor: string;
+  emotionalState: InterrogationEmotionalState;
+  trustScore: number;
+  stressLevel: number;
+  secretRevealed: boolean;
+  history: InterrogationTurnMessage[];
+}
+
 /**
  * Strongly-typed message names exchanged between client and Colyseus MysteryRoom.
  */
@@ -232,6 +262,11 @@ export const ROOM_MESSAGES = {
   SHARE_CLUE: "world:share_clue",
   CLUE_DISCOVERED: "world:clue_discovered",
   WORLD_FEEDBACK: "world:interact_feedback",
+  // Stage 4: 3D AI Character Interrogation
+  OPEN_INTERROGATION: "ai:open_interrogation",
+  ASK_CHARACTER: "ai:ask_character",
+  CLOSE_INTERROGATION: "ai:close_interrogation",
+  INTERROGATION_STATE: "ai:interrogation_state",
   // Private per-player notebook sync for reconnect recovery
   SAVE_NOTEBOOK: "notebook:save",
   RESTORE_NOTEBOOK: "notebook:restore",

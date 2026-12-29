@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Canvas } from "@react-three/fiber";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type {
   AvatarTransformPayload,
+  InterrogationSessionPayload,
   LobbySlotView,
   WorldCluePayload,
   WorldFeedbackPayload,
 } from "@mystery/shared";
 import { soundEngine, type AmbienceTheme } from "../audio/SoundEngine";
 import { GameHudOverlay, type HudPlayerEntry } from "../components/hud/GameHudOverlay";
+import { InterrogationModal } from "../components/interrogation/InterrogationModal";
 import {
   DetectiveNotebook,
   type NotebookClueItem,
@@ -41,12 +43,62 @@ export interface LiveMultiplayer3DConfig {
   latestServerClue: WorldCluePayload | null;
   latestServerFeedback: WorldFeedbackPayload | null;
   restoredNotebookBackup: NotebookData | null;
+  activeInterrogation: InterrogationSessionPayload | null;
+  isAwaitingAiReply: boolean;
   onSendTransform: (payload: AvatarTransformPayload) => void;
   onInspectObject: (clueId: string) => void;
   onInteractDoor: (doorId: string) => void;
   onShareClue: (clueId: string) => void;
   onSaveNotebookBackup: (data: NotebookData) => void;
   onConsumeLatestClue: () => void;
+  onOpenInterrogation: (targetSlotIndex: number) => void;
+  onAskCharacter: (targetSlotIndex: number, question: string, presentedClueId?: string) => void;
+  onCloseInterrogation: () => void;
+}
+
+/** Tracks nearest roaming AI character in 3D so pressing E opens live interrogation. */
+function NpcProximityTracker({
+  playerPosRef,
+  remoteSlots,
+  onNearestNpcChange,
+}: {
+  playerPosRef: MutableRefObject<THREE.Vector3>;
+  remoteSlots: LobbySlotView[];
+  onNearestNpcChange: (prompt: ActivePrompt | null) => void;
+}) {
+  const lastKey = useRef("");
+
+  useFrame(() => {
+    const p = playerPosRef.current;
+    let best: LobbySlotView | null = null;
+    let bestDist = 2.85;
+
+    for (const slot of remoteSlots) {
+      if (slot.controlType !== "bot") continue;
+      const d = Math.hypot(p.x - slot.posX, p.z - slot.posZ);
+      if (d < bestDist) {
+        bestDist = d;
+        best = slot;
+      }
+    }
+
+    const nextKey = best ? `npc:${best.slotIndex}:${best.displayName}` : "";
+    if (nextKey !== lastKey.current) {
+      lastKey.current = nextKey;
+      onNearestNpcChange(
+        best
+          ? {
+              kind: "npc",
+              id: `npc-${best.slotIndex}`,
+              label: `Question ${best.displayName} (${best.archetypeTitle})`,
+              npcSlotIndex: best.slotIndex,
+            }
+          : null,
+      );
+    }
+  });
+
+  return null;
 }
 
 interface Prototype3DScreenProps {
@@ -136,7 +188,10 @@ export function Prototype3DScreen({
   const [localDoorUnlocked, setLocalDoorUnlocked] = useState(false);
   const [localDoorOpen, setLocalDoorOpen] = useState(false);
 
-  const [activePrompt, setActivePrompt] = useState<ActivePrompt | null>(null);
+  const [scenePrompt, setScenePrompt] = useState<ActivePrompt | null>(null);
+  const [npcPrompt, setNpcPrompt] = useState<ActivePrompt | null>(null);
+  const activePrompt = scenePrompt ?? npcPrompt;
+
   const [inspectingClue, setInspectingClue] = useState<PrototypeClue | null>(null);
   const [notebookOpen, setNotebookOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(
@@ -241,7 +296,10 @@ export function Prototype3DScreen({
     if (!activePrompt) return;
 
     if (multiplayer) {
-      if (activePrompt.kind === "door") {
+      if (activePrompt.kind === "npc" && typeof activePrompt.npcSlotIndex === "number") {
+        soundEngine.playInteract();
+        multiplayer.onOpenInterrogation(activePrompt.npcSlotIndex);
+      } else if (activePrompt.kind === "door") {
         multiplayer.onInteractDoor(activePrompt.id);
       } else if (activePrompt.kind === "clue" && activePrompt.clue) {
         multiplayer.onInspectObject(activePrompt.clue.id);
@@ -317,12 +375,13 @@ export function Prototype3DScreen({
       const isTyping = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
 
       if (e.code === "Escape") {
-        if (inspectingClue) setInspectingClue(null);
+        if (multiplayer?.activeInterrogation) multiplayer.onCloseInterrogation();
+        else if (inspectingClue) setInspectingClue(null);
         else if (notebookOpen) setNotebookOpen(false);
         return;
       }
 
-      if (isTyping) return;
+      if (isTyping || multiplayer?.activeInterrogation) return;
 
       if (e.code === "KeyN") {
         e.preventDefault();
@@ -339,9 +398,11 @@ export function Prototype3DScreen({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleInteract, inspectingClue, notebookOpen, toggleMusic]);
+  }, [handleInteract, inspectingClue, multiplayer, notebookOpen, toggleMusic]);
 
-  const controlsSuspended = Boolean(inspectingClue || notebookOpen || externalOverlayOpen);
+  const controlsSuspended = Boolean(
+    inspectingClue || notebookOpen || externalOverlayOpen || multiplayer?.activeInterrogation,
+  );
 
   return (
     <div className="fixed inset-0 z-30 bg-[#05070d] select-none">
@@ -369,7 +430,7 @@ export function Prototype3DScreen({
             cellarDoorUnlocked={cellarDoorUnlocked}
             cellarDoorOpen={cellarDoorOpen}
             hasCellarKey={hasKeyItem}
-            onActivePromptChange={setActivePrompt}
+            onActivePromptChange={setScenePrompt}
           />
         ) : (
           <ForgottenHouseScene
@@ -379,7 +440,7 @@ export function Prototype3DScreen({
             cellarDoorUnlocked={cellarDoorUnlocked}
             cellarDoorOpen={cellarDoorOpen}
             hasCellarKey={hasKeyItem}
-            onActivePromptChange={setActivePrompt}
+            onActivePromptChange={setScenePrompt}
           />
         )}
 
@@ -393,6 +454,14 @@ export function Prototype3DScreen({
           onPointerLockChange={setPointerLocked}
           onTransformSync={multiplayer?.onSendTransform}
         />
+
+        {multiplayer && (
+          <NpcProximityTracker
+            playerPosRef={playerPosRef}
+            remoteSlots={multiplayer.remoteSlots}
+            onNearestNpcChange={setNpcPrompt}
+          />
+        )}
 
         {multiplayer?.remoteSlots.map((slot) => (
           <RemoteAvatar key={slot.slotIndex} slot={slot} />
@@ -464,6 +533,31 @@ export function Prototype3DScreen({
         onSaveObservation={notebook.setClueObservation}
         onClose={() => setInspectingClue(null)}
       />
+
+      {multiplayer && (
+        <InterrogationModal
+          session={multiplayer.activeInterrogation}
+          ownedClues={multiplayer.serverDiscoveredClues}
+          isAwaitingReply={multiplayer.isAwaitingAiReply}
+          onAsk={(question, presentedClueId) => {
+            if (!multiplayer.activeInterrogation) return;
+            multiplayer.onAskCharacter(
+              multiplayer.activeInterrogation.targetSlotIndex,
+              question,
+              presentedClueId,
+            );
+          }}
+          onPinQuoteToNotebook={(suspectName, quoteText) => {
+            const created = notebook.createNote("suspects");
+            notebook.updateNote(created.id, {
+              title: `${suspectName} — Interrogation Quote`,
+              body: `"${quoteText}"`,
+            });
+            showToast(`Pinned ${suspectName}'s quote into your private Suspects tab.`);
+          }}
+          onClose={multiplayer.onCloseInterrogation}
+        />
+      )}
 
       <DetectiveNotebook
         isOpen={notebookOpen}

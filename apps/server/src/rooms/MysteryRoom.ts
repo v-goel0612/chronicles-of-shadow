@@ -39,6 +39,7 @@ export class MysteryRoom extends Room<MysteryRoomState> {
 
   private phaseTimer: Delayed | null = null;
   private botSimulationInterval: Delayed | null = null;
+  private readonly activeInterrogationByClient = new Map<string, number>();
 
   onCreate(options: CreateRoomOptions): void {
     this.maxClients = MAX_CHARACTER_SLOTS;
@@ -139,6 +140,7 @@ export class MysteryRoom extends Room<MysteryRoomState> {
 
   async onLeave(client: Client, consented: boolean): Promise<void> {
     const slot = this.findSlotByPlayerId(client.sessionId);
+    this.releaseInterrogationForClient(client.sessionId);
     if (!slot) return;
 
     const departingName = slot.displayName;
@@ -366,6 +368,7 @@ export class MysteryRoom extends Room<MysteryRoomState> {
       if (!this.isHost(client)) return;
       this.clearPhaseTimer();
       this.stopBotSimulation();
+      this.activeInterrogationByClient.clear();
       this.mysteryEngine.reset();
       this.worldService.reset();
 
@@ -486,6 +489,107 @@ export class MysteryRoom extends Room<MysteryRoomState> {
       // Stored strictly per-slot in server memory for reconnect recovery (never broadcast!)
       this.worldService.savePrivateNotebook(slot.slotIndex, notebookData);
     });
+
+    // =========================================================================
+    // Stage 4: 3D AI Character Interrogation (Strict Knowledge Partitioning)
+    // =========================================================================
+
+    this.onMessage(ROOM_MESSAGES.OPEN_INTERROGATION, (client, payload: { targetSlotIndex?: number }) => {
+      if (this.state.phase !== "investigation") return;
+      if (typeof payload?.targetSlotIndex !== "number") return;
+
+      const askerSlot = this.findSlotByPlayerId(client.sessionId);
+      const targetSlot = this.state.slots[payload.targetSlotIndex];
+      if (!askerSlot || !targetSlot || targetSlot.controlType !== "bot") return;
+
+      const dist = Math.hypot(askerSlot.posX - targetSlot.posX, askerSlot.posZ - targetSlot.posZ);
+      if (dist > 4.6) {
+        client.send(ROOM_MESSAGES.WORLD_FEEDBACK, {
+          kind: "info",
+          message: `Move closer to question ${targetSlot.displayName}.`,
+        });
+        return;
+      }
+
+      this.releaseInterrogationForClient(client.sessionId);
+      this.activeInterrogationByClient.set(client.sessionId, targetSlot.slotIndex);
+      this.worldService.pauseBotForInterrogation(targetSlot, askerSlot.posX, askerSlot.posZ);
+
+      const session = this.mysteryEngine.getInterrogationSession(
+        targetSlot.slotIndex,
+        askerSlot.slotIndex,
+      );
+      if (session) {
+        client.send(ROOM_MESSAGES.INTERROGATION_STATE, session);
+      }
+    });
+
+    this.onMessage(
+      ROOM_MESSAGES.ASK_CHARACTER,
+      async (
+        client,
+        payload: { targetSlotIndex?: number; question?: string; presentedClueId?: string },
+      ) => {
+        if (this.state.phase !== "investigation") return;
+        if (typeof payload?.targetSlotIndex !== "number") return;
+
+        const cleanQuestion = (payload.question ?? "").trim().slice(0, 280);
+        if (!cleanQuestion) return;
+
+        const askerSlot = this.findSlotByPlayerId(client.sessionId);
+        const targetSlot = this.state.slots[payload.targetSlotIndex];
+        if (!askerSlot || !targetSlot || targetSlot.controlType !== "bot") return;
+
+        // Verify the player actually discovered any clue they attempt to present
+        const ownedClue = payload.presentedClueId
+          ? this.worldService.getOwnedCluePayload(askerSlot.slotIndex, payload.presentedClueId)
+          : null;
+
+        const context = this.mysteryEngine.buildInterrogationContext({
+          targetSlotIndex: targetSlot.slotIndex,
+          askerSlotIndex: askerSlot.slotIndex,
+          askerName: askerSlot.displayName,
+          playerMessage: cleanQuestion,
+          currentPhase: this.state.phase,
+          presentedClueId: ownedClue?.id,
+          presentedClueTitle: ownedClue?.title,
+          presentedClueSummary: ownedClue?.summary,
+        });
+        if (!context) return;
+
+        const result = await this.aiProvider.generateCharacterReply(context);
+        const updatedSession = this.mysteryEngine.recordInterrogationTurn({
+          targetSlotIndex: targetSlot.slotIndex,
+          askerSlotIndex: askerSlot.slotIndex,
+          askerName: askerSlot.displayName,
+          playerMessage: cleanQuestion,
+          presentedClueTitle: ownedClue?.title,
+          result,
+        });
+
+        if (updatedSession) {
+          client.send(ROOM_MESSAGES.INTERROGATION_STATE, updatedSession);
+        }
+      },
+    );
+
+    this.onMessage(ROOM_MESSAGES.CLOSE_INTERROGATION, (client) => {
+      this.releaseInterrogationForClient(client.sessionId);
+    });
+  }
+
+  private releaseInterrogationForClient(sessionId: string): void {
+    const botSlotIdx = this.activeInterrogationByClient.get(sessionId);
+    if (botSlotIdx === undefined) return;
+    this.activeInterrogationByClient.delete(sessionId);
+
+    // Only resume roaming if no other human player is currently questioning the same bot
+    const stillQuestionedByOther = [...this.activeInterrogationByClient.values()].includes(
+      botSlotIdx,
+    );
+    if (!stillQuestionedByOther) {
+      this.worldService.resumeBotAfterInterrogation(botSlotIdx);
+    }
   }
 
   private enterPhase(nextPhase: string, durationMs: number): void {

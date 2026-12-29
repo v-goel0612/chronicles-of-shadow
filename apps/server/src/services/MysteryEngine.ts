@@ -1,7 +1,12 @@
 import crypto from "node:crypto";
 import type {
   CharacterProfile,
+  CharacterTurnContext,
+  CharacterTurnResult,
   DossierRelationshipView,
+  InterrogationEmotionalState,
+  InterrogationSessionPayload,
+  InterrogationTurnMessage,
   MysteryBlueprint,
   PrivateDossierPayload,
   PublicCaseBriefing,
@@ -35,6 +40,8 @@ export class MysteryEngine {
   private publicBriefing: PublicCaseBriefing | null = null;
   private readonly characterProfiles = new Map<number, CharacterProfile>();
   private readonly privateDossiers = new Map<number, PrivateDossierPayload>();
+  private readonly interrogationHistories = new Map<string, InterrogationTurnMessage[]>();
+  private readonly lastEmotionBySlot = new Map<number, InterrogationEmotionalState>();
 
   selectRandomVariant(themeId: string, mysteryId: string): ProceduralCaseVariant {
     const template = getCaseTemplate(themeId, mysteryId);
@@ -54,6 +61,8 @@ export class MysteryEngine {
     this.activeVariant = variant;
     this.characterProfiles.clear();
     this.privateDossiers.clear();
+    this.interrogationHistories.clear();
+    this.lastEmotionBySlot.clear();
 
     // Build slot lookup for resolving live player/bot names inside relationship tables
     const slotByIndex = new Map<number, LobbySlotState>();
@@ -247,6 +256,152 @@ export class MysteryEngine {
     return this.privateDossiers.get(slotIndex) ?? null;
   }
 
+  /**
+   * Builds a strictly partitioned CharacterTurnContext for ONE AI character.
+   * NEVER includes the mystery solution or other characters' private secrets.
+   */
+  buildInterrogationContext(input: {
+    targetSlotIndex: number;
+    askerSlotIndex: number;
+    askerName: string;
+    playerMessage: string;
+    currentPhase: string;
+    presentedClueId?: string;
+    presentedClueTitle?: string;
+    presentedClueSummary?: string;
+  }): CharacterTurnContext | null {
+    const character = this.characterProfiles.get(input.targetSlotIndex);
+    const dossier = this.privateDossiers.get(input.targetSlotIndex);
+    if (!character || !dossier) return null;
+
+    const askerCharId = `char-slot-${input.askerSlotIndex}`;
+    const currentTrust = character.trustByCharacterId[askerCharId] ?? 0;
+    const secretAlreadyRevealed = Boolean(character.knowledge.secrets[0]?.isRevealed);
+
+    return {
+      character,
+      archetypeTitle: dossier.archetypeTitle,
+      alibiSummary: dossier.alibiSummary,
+      permittedFacts: [
+        ...dossier.publicInfo,
+        dossier.alibiSummary,
+        ...dossier.startingKnowledge.map((k) => `${k.eraLabel}: ${k.title} — ${k.summary}`),
+      ],
+      witnessedEvents: dossier.startingKnowledge.map((k) => ({
+        eraLabel: k.eraLabel,
+        timestampLabel: k.timestampLabel,
+        title: k.title,
+        summary: k.summary,
+      })),
+      relationships: dossier.relationships.map((r) => ({
+        targetName: r.targetName,
+        targetRole: r.targetRole,
+        publicLabel: r.publicLabel,
+        hiddenTension: r.hiddenTension,
+        trust: character.trustByCharacterId[`char-slot-${r.targetSlotIndex}`] ?? r.initialTrust,
+      })),
+      privateSecretTitle: dossier.privateSecret.title,
+      privateSecretSummary: dossier.privateSecret.summary,
+      secretAlreadyRevealed,
+      presentedClueIds: input.presentedClueId ? [input.presentedClueId] : [],
+      presentedClueTitle: input.presentedClueTitle,
+      presentedClueSummary: input.presentedClueSummary,
+      askerSlotIndex: input.askerSlotIndex,
+      askerName: input.askerName,
+      currentTrust,
+      playerMessage: input.playerMessage,
+      currentPhase: input.currentPhase,
+    };
+  }
+
+  getInterrogationSession(
+    targetSlotIndex: number,
+    askerSlotIndex: number,
+  ): InterrogationSessionPayload | null {
+    const character = this.characterProfiles.get(targetSlotIndex);
+    const dossier = this.privateDossiers.get(targetSlotIndex);
+    if (!character || !dossier) return null;
+
+    const pairKey = `${askerSlotIndex}:${targetSlotIndex}`;
+    const history = this.interrogationHistories.get(pairKey) ?? [];
+    const askerCharId = `char-slot-${askerSlotIndex}`;
+    const trustScore = character.trustByCharacterId[askerCharId] ?? 0;
+
+    return {
+      targetSlotIndex,
+      characterName: character.name,
+      archetypeTitle: dossier.archetypeTitle,
+      archetypeCode: dossier.archetypeCode,
+      accentColor: dossier.accentColor,
+      emotionalState: this.lastEmotionBySlot.get(targetSlotIndex) ?? "guarded",
+      trustScore,
+      stressLevel: character.stress,
+      secretRevealed: Boolean(character.knowledge.secrets[0]?.isRevealed),
+      history,
+    };
+  }
+
+  recordInterrogationTurn(input: {
+    targetSlotIndex: number;
+    askerSlotIndex: number;
+    askerName: string;
+    playerMessage: string;
+    presentedClueTitle?: string;
+    result: CharacterTurnResult;
+  }): InterrogationSessionPayload | null {
+    const character = this.characterProfiles.get(input.targetSlotIndex);
+    if (!character) return null;
+
+    const askerCharId = `char-slot-${input.askerSlotIndex}`;
+    const prevTrust = character.trustByCharacterId[askerCharId] ?? 0;
+    const nextTrust = Math.max(-100, Math.min(100, prevTrust + input.result.trustDelta));
+    character.trustByCharacterId[askerCharId] = nextTrust;
+    character.stress = Math.max(0, Math.min(100, character.stress + input.result.stressDelta));
+
+    if (input.result.unlockedSecretIds.length > 0 && character.knowledge.secrets[0]) {
+      character.knowledge.secrets[0].isRevealed = true;
+    }
+
+    this.lastEmotionBySlot.set(input.targetSlotIndex, input.result.emotionalState);
+
+    const nowIso = new Date().toISOString();
+    character.memory.push({
+      id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestampIso: nowIso,
+      speakerCharacterId: askerCharId,
+      listenerCharacterId: character.id,
+      summary: `${input.askerName} asked "${input.playerMessage.slice(0, 90)}"${
+        input.presentedClueTitle ? ` [presented ${input.presentedClueTitle}]` : ""
+      } -> replied (${input.result.emotionalState})`,
+      referencedClueIds: input.result.mentionedClueIds,
+      trustDelta: input.result.trustDelta,
+    });
+
+    const pairKey = `${input.askerSlotIndex}:${input.targetSlotIndex}`;
+    const history = this.interrogationHistories.get(pairKey) ?? [];
+    history.push(
+      {
+        id: `msg-p-${Date.now()}`,
+        speaker: "player",
+        speakerName: input.askerName,
+        text: input.playerMessage,
+        presentedClueTitle: input.presentedClueTitle,
+        timestampIso: nowIso,
+      },
+      {
+        id: `msg-c-${Date.now() + 1}`,
+        speaker: "character",
+        speakerName: character.name,
+        text: input.result.replyText,
+        emotionalState: input.result.emotionalState,
+        timestampIso: nowIso,
+      },
+    );
+    this.interrogationHistories.set(pairKey, history.slice(-30));
+
+    return this.getInterrogationSession(input.targetSlotIndex, input.askerSlotIndex);
+  }
+
   getActiveSummary(): {
     caseInstanceId: string;
     mysteryTitle: string;
@@ -271,5 +426,7 @@ export class MysteryEngine {
     this.publicBriefing = null;
     this.characterProfiles.clear();
     this.privateDossiers.clear();
+    this.interrogationHistories.clear();
+    this.lastEmotionBySlot.clear();
   }
 }

@@ -5,6 +5,7 @@ import {
   getMysteryById,
   getThemeById,
   ROOM_MESSAGES,
+  type InterrogationSessionPayload,
   type PrivateDossierPayload,
   type PublicCaseBriefing,
   type RoomSettings,
@@ -72,6 +73,9 @@ export function App() {
     null,
   );
   const [restoredNotebookBackup, setRestoredNotebookBackup] = useState<NotebookData | null>(null);
+  const [activeInterrogation, setActiveInterrogation] =
+    useState<InterrogationSessionPayload | null>(null);
+  const [isAwaitingAiReply, setIsAwaitingAiReply] = useState<boolean>(false);
 
   const [notices, setNotices] = useState<string[]>([]);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -108,6 +112,8 @@ export function App() {
     setLatestServerClue(null);
     setLatestServerFeedback(null);
     setRestoredNotebookBackup(null);
+    setActiveInterrogation(null);
+    setIsAwaitingAiReply(false);
   }
 
   function bindRoomEvents(room: Room) {
@@ -145,6 +151,11 @@ export function App() {
 
     room.onMessage(ROOM_MESSAGES.RESTORE_NOTEBOOK, (payload: NotebookData) => {
       setRestoredNotebookBackup(payload);
+    });
+
+    room.onMessage(ROOM_MESSAGES.INTERROGATION_STATE, (payload: InterrogationSessionPayload) => {
+      setActiveInterrogation(payload);
+      setIsAwaitingAiReply(false);
     });
 
     room.onMessage(ROOM_MESSAGES.SYSTEM_NOTICE, (payload: { text?: string }) => {
@@ -311,12 +322,27 @@ export function App() {
             latestServerClue,
             latestServerFeedback,
             restoredNotebookBackup,
+            activeInterrogation,
+            isAwaitingAiReply,
             onSendTransform: (payload) => multiplayerClient.sendAvatarTransform(payload),
             onInspectObject: (clueId) => multiplayerClient.inspectObject(clueId),
             onInteractDoor: (doorId) => multiplayerClient.interactDoor(doorId),
             onShareClue: (clueId) => multiplayerClient.shareClue(clueId),
             onSaveNotebookBackup: handleSaveNotebookBackup,
             onConsumeLatestClue: handleConsumeLatestClue,
+            onOpenInterrogation: (slotIdx) => {
+              setIsAwaitingAiReply(false);
+              multiplayerClient.openInterrogation(slotIdx);
+            },
+            onAskCharacter: (slotIdx, question, clueId) => {
+              setIsAwaitingAiReply(true);
+              multiplayerClient.askCharacter(slotIdx, question, clueId);
+            },
+            onCloseInterrogation: () => {
+              setActiveInterrogation(null);
+              setIsAwaitingAiReply(false);
+              multiplayerClient.closeInterrogation();
+            },
           }}
         />
 

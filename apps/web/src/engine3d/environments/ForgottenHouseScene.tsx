@@ -5,10 +5,11 @@ import type { ColliderBox } from "../collision";
 import { PROTOTYPE_CLUES, type PrototypeClue } from "../prototypeClues";
 
 export interface ActivePrompt {
-  kind: "clue" | "door";
+  kind: "clue" | "door" | "npc";
   id: string;
   label: string;
   clue?: PrototypeClue;
+  npcSlotIndex?: number;
 }
 
 interface ForgottenHouseSceneProps {
