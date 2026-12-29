@@ -1,0 +1,21 @@
+{
+  "name": "murder-mystery-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Online multiplayer investigative murder mystery game with AI characters and multi-timeline reconstruction.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n SERVER,WEB -c cyan,amber \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:server": "npm run dev --workspace=@mystery/server",
+    "dev:web": "npm run dev --workspace=@mystery/web",
+    "build": "npm run build --workspace=@mystery/shared && npm run build --workspace=@mystery/server && npm run build --workspace=@mystery/web",
+    "typecheck": "npm run typecheck --workspace=@mystery/shared && npm run typecheck --workspace=@mystery/server && npm run typecheck --workspace=@mystery/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,53 @@
+# Chronicle of Shadows — Online Multiplayer Murder Mystery
+
+An atmospheric, browser-based online multiplayer investigative murder mystery game for **1–8 players** (human investigators + AI characters) featuring interconnected timelines, private secrets, hidden personal agendas, and server-authoritative mystery generation.
+
+## Architecture Overview
+
+This project uses an **npm workspaces monorepo**:
+
+- `packages/shared` (`@mystery/shared`): Shared TypeScript interfaces for rooms, characters, knowledge partitions, timelines, AI providers, and the original theme catalog (**The Forgotten Town** & **The Last Lockdown**).
+- `apps/server` (`@mystery/server`): Authoritative **Node.js + TypeScript + Colyseus** multiplayer backend.
+  - **Security Boundary:** Colyseus `RoomState` (`apps/server/src/rooms/schema/RoomState.ts`) only synchronizes *public* lobby/room state. Mystery solutions, hidden secrets, and AI knowledge partitions remain strictly on the server inside `MysteryEngine` and `BotManager`.
+- `apps/web` (`@mystery/web`): **React + TypeScript + Vite + Tailwind CSS** noir web client connected to Colyseus via `colyseus.js`.
+
+## Quick Start
+
+1. **Install dependencies** (from the repository root):
+   ```bash
+   npm install
+   ```
+
+2. **Start both the Colyseus backend (`:2567`) and React frontend (`:5173`)**:
+   ```bash
+   npm run dev
+   ```
+
+3. **Open the game** in your browser at `http://localhost:5173`.
+
+## Testing Live Multiplayer Locally
+
+1. Open `http://localhost:5173` in **Browser Tab 1** and click **Create Private Room**.
+2. Choose **The Forgotten Town** or **The Last Lockdown**, pick a case, and click **Open Briefing Room**.
+3. Copy the 6-character **Invite Code** in the top-right corner of the lobby.
+4. Open `http://localhost:5173` in **Browser Tab 2**, enter a different display name, click **Join Room**, and paste the invite code.
+5. Try claiming different character slots, toggling AI bots, switching themes as Host, and clicking **Initialize Case Session** to verify live real-time Colyseus synchronization.
+
+## Useful Commands
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Run both the Colyseus server and Vite frontend concurrently |
+| `npm run dev:server` | Run only the Colyseus backend (`http://localhost:2567`) |
+| `npm run dev:web` | Run only the Vite React frontend (`http://localhost:5173`) |
+| `npm run typecheck` | Run TypeScript typechecking across all 3 workspaces |
+| `npm run build` | Build `@mystery/shared`, `@mystery/server`, and `@mystery/web` |
+
+## Development Roadmap
+
+- **Milestone 1 (Complete):** Monorepo architecture, Colyseus backend, unique room codes, 8-slot lobby with AI bot filling, Solo mode, Main Menu, Theme Selection, Create Room, Join Room, and TypeScript scaffolds for AI & Mystery engines.
+- **Phase 2:** Server-side Mystery Engine (handcrafted templates + procedural variations), character assignment dossiers, and match phase state machine.
+- **Phase 3:** Interactive location exploration, clues/documents/letters/recordings/photos, personal evidence notebook, and Multi-Timeline Reconstruction Board.
+- **Phase 4:** Intelligent AI Characters with strict knowledge partitions, conversation memory, trust/stress state, and hybrid Mock + Live LLM API adapters.
+- **Phase 5:** Final discussion, accusation voting, dramatic solution reveal, multiple endings, and scoring.
+- **Phase 6:** Public worldwide matchmaking (region/language filters), Supabase Auth & PostgreSQL persistence, and cloud deployment.

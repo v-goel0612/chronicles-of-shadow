@@ -1,0 +1,211 @@
+import { Client, type Room } from "colyseus.js";
+import {
+  ROOM_MESSAGES,
+  type ConnectionStatus,
+  type GameMode,
+  type LobbySlotView,
+  type MatchPhase,
+  type MatchRegion,
+  type RoomSettings,
+  type SlotControlType,
+} from "@mystery/shared";
+
+const WS_URL = import.meta.env.VITE_SERVER_WS_URL ?? "ws://localhost:2567";
+const HTTP_URL = import.meta.env.VITE_SERVER_HTTP_URL ?? "http://localhost:2567";
+
+export interface RoomSnapshot {
+  roomId: string;
+  sessionId: string;
+  roomCode: string;
+  gameMode: GameMode;
+  phase: MatchPhase;
+  themeId: string;
+  mysteryId: string;
+  hostSessionId: string;
+  maxPlayers: number;
+  autoFillBots: boolean;
+  botWaitSeconds: number;
+  region: MatchRegion;
+  language: string;
+  allowHiddenAgendas: boolean;
+  statusMessage: string;
+  slots: LobbySlotView[];
+}
+
+export interface ServerHealthStatus {
+  online: boolean;
+  activeRooms: number;
+  aiProvider: string;
+}
+
+/**
+ * Plain JavaScript interface matching the shape of the Colyseus MysteryRoomState
+ * received on the browser client.
+ */
+interface RawSlotSchema {
+  slotIndex: number;
+  controlType: string;
+  playerId: string;
+  displayName: string;
+  isHost: boolean;
+  isReady: boolean;
+  connectionStatus: string;
+  archetypeId: string;
+  archetypeTitle: string;
+  archetypeCode: string;
+  accentColor: string;
+}
+
+interface RawRoomSchema {
+  roomCode: string;
+  gameMode: string;
+  phase: string;
+  themeId: string;
+  mysteryId: string;
+  hostSessionId: string;
+  maxPlayers: number;
+  autoFillBots: boolean;
+  botWaitSeconds: number;
+  region: string;
+  language: string;
+  allowHiddenAgendas: boolean;
+  statusMessage: string;
+  slots: Iterable<RawSlotSchema>;
+}
+
+export function extractRoomSnapshot(room: Room<RawRoomSchema>): RoomSnapshot {
+  const s = room.state;
+  const slots: LobbySlotView[] = [];
+
+  if (s?.slots) {
+    for (const raw of s.slots) {
+      slots.push({
+        slotIndex: raw.slotIndex,
+        controlType: (raw.controlType as SlotControlType) || "empty",
+        playerId: raw.playerId ?? "",
+        displayName: raw.displayName ?? "",
+        isHost: Boolean(raw.isHost),
+        isReady: Boolean(raw.isReady),
+        connectionStatus: (raw.connectionStatus as ConnectionStatus) || "connected",
+        archetypeId: raw.archetypeId ?? "",
+        archetypeTitle: raw.archetypeTitle ?? "",
+        archetypeCode: raw.archetypeCode ?? "",
+        accentColor: raw.accentColor || "#d99b43",
+      });
+    }
+  }
+
+  return {
+    roomId: room.roomId,
+    sessionId: room.sessionId,
+    roomCode: s?.roomCode ?? "",
+    gameMode: (s?.gameMode as GameMode) || "private",
+    phase: (s?.phase as MatchPhase) || "lobby",
+    themeId: s?.themeId || "the-forgotten-town",
+    mysteryId: s?.mysteryId || "kestrel-clockwork-vanishing",
+    hostSessionId: s?.hostSessionId ?? "",
+    maxPlayers: s?.maxPlayers ?? 8,
+    autoFillBots: Boolean(s?.autoFillBots),
+    botWaitSeconds: s?.botWaitSeconds ?? 30,
+    region: (s?.region as MatchRegion) || "global",
+    language: s?.language || "en",
+    allowHiddenAgendas: Boolean(s?.allowHiddenAgendas),
+    statusMessage: s?.statusMessage ?? "",
+    slots,
+  };
+}
+
+class MultiplayerClientService {
+  private readonly client = new Client(WS_URL);
+  private activeRoom: Room<RawRoomSchema> | null = null;
+
+  async checkServerHealth(): Promise<ServerHealthStatus> {
+    try {
+      const response = await fetch(`${HTTP_URL}/api/health`);
+      if (!response.ok) {
+        return { online: false, activeRooms: 0, aiProvider: "unknown" };
+      }
+      const data = (await response.json()) as { activeRooms?: number; aiProvider?: string };
+      return {
+        online: true,
+        activeRooms: data.activeRooms ?? 0,
+        aiProvider: data.aiProvider ?? "mock",
+      };
+    } catch {
+      return { online: false, activeRooms: 0, aiProvider: "offline" };
+    }
+  }
+
+  async createRoom(
+    displayName: string,
+    settings: Partial<RoomSettings>,
+  ): Promise<Room<RawRoomSchema>> {
+    await this.leaveRoom();
+    const room = await this.client.create<RawRoomSchema>("mystery_room", {
+      displayName,
+      settings,
+    });
+    this.activeRoom = room;
+    return room;
+  }
+
+  async joinRoomByCode(displayName: string, rawCode: string): Promise<Room<RawRoomSchema>> {
+    const cleanCode = rawCode.trim().toUpperCase();
+    if (cleanCode.length !== 6) {
+      throw new Error("Room codes must be exactly 6 characters.");
+    }
+
+    const resolveRes = await fetch(`${HTTP_URL}/api/rooms/resolve/${encodeURIComponent(cleanCode)}`);
+    if (!resolveRes.ok) {
+      const errBody = (await resolveRes.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errBody.error ?? `Room "${cleanCode}" was not found.`);
+    }
+
+    const { roomId } = (await resolveRes.json()) as { roomId: string };
+    await this.leaveRoom();
+    const room = await this.client.joinById<RawRoomSchema>(roomId, { displayName });
+    this.activeRoom = room;
+    return room;
+  }
+
+  async leaveRoom(): Promise<void> {
+    if (this.activeRoom) {
+      try {
+        await this.activeRoom.leave(true);
+      } catch {
+        // Ignore leave errors on already closed sockets
+      }
+      this.activeRoom = null;
+    }
+  }
+
+  updateSettings(settings: Partial<RoomSettings>): void {
+    this.activeRoom?.send(ROOM_MESSAGES.UPDATE_SETTINGS, settings);
+  }
+
+  toggleReady(): void {
+    this.activeRoom?.send(ROOM_MESSAGES.TOGGLE_READY);
+  }
+
+  toggleBotSlot(slotIndex: number): void {
+    this.activeRoom?.send(ROOM_MESSAGES.TOGGLE_BOT_SLOT, { slotIndex });
+  }
+
+  fillAllBots(): void {
+    this.activeRoom?.send(ROOM_MESSAGES.FILL_ALL_BOTS);
+  }
+
+  clearAllBots(): void {
+    this.activeRoom?.send(ROOM_MESSAGES.CLEAR_ALL_BOTS);
+  }
+
+  claimSlot(slotIndex: number): void {
+    this.activeRoom?.send(ROOM_MESSAGES.CLAIM_SLOT, { slotIndex });
+  }
+
+  startMatch(): void {
+    this.activeRoom?.send(ROOM_MESSAGES.START_MATCH);
+  }
+}
+
+export const multiplayerClient = new MultiplayerClientService();
